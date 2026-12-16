@@ -35,7 +35,7 @@ def annual_cost_breakdown_chart(cost_breakdown_table: pd.DataFrame, recommended:
         alt.Chart(df)
         .mark_bar()
         .encode(
-            x=alt.X("candidate:N", sort=order, title=None),
+            x=alt.X("candidate:N", sort=order, title=None, axis=alt.Axis(labelAngle=0, labelLimit=220)),
             y=alt.Y("cost:Q", title="Annual cost (typical year)", stack=True),
             color=alt.Color("component:N", title="Cost component",
                             sort=list(ANNUAL_COST_COMPONENTS.values())),
@@ -78,7 +78,7 @@ def shs_decision_chart(screening_df: pd.DataFrame) -> Optional[alt.Chart]:
         .mark_bar()
         .encode(
             x=alt.X("margin:Q", title="Avoided annual grid cost − SHS annual cost   (> 0 ⇒ stand-alone cheaper)"),
-            y=alt.Y("cluster_id:N", sort="-x", title="Candidate leaf branch"),
+            y=alt.Y("cluster_id:N", sort="-x", title="Candidate leaf branch", axis=alt.Axis(labelOverlap=False)),
             color=alt.Color(
                 "outcome:N", title="Decision",
                 scale=alt.Scale(domain=["selected", "kept"], range=["#2ca02c", "#6b7280"]),
@@ -90,7 +90,7 @@ def shs_decision_chart(screening_df: pd.DataFrame) -> Optional[alt.Chart]:
                      alt.Tooltip("margin:Q", format=",.0f"),
                      alt.Tooltip("flags:N", title="diagnostics")],
         )
-        .properties(height=alt.Step(18))
+        .properties(height=alt.Step(22))
     )
 
 

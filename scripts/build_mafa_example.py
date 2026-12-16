@@ -1,6 +1,6 @@
 """Build a complete, MVP-ready example from the Mafa (NGA) field survey.
 
-Source signal (``examples/mafa case study/``):
+Source signal (``examples/mafa/raw/``):
   * ``consumers_coordinates_nga2.xlsx`` — 240 real customers (Google-Maps + field survey):
     coordinates, ``consumer_type`` and ``demand_tier`` (priority / must-connect left blank).
   * ``category_profiles.csv`` — 8760 h load profiles per category. ``hospital`` and ``school``
@@ -11,7 +11,8 @@ Source signal (``examples/mafa case study/``):
 This maps the survey onto the MVP ``customers`` schema, complements the missing
 engineering/economic fields with realistic Sub-Saharan-Africa defaults, derives demand from the
 real profiles where available, picks a road-snapped source, and writes the full MVP input set
-(with **fewer, bigger** transformers) next to the raw files.
+(with **fewer, bigger** transformers) to ``examples/mafa/`` — including the explicit cost and
+engineering parameters, so the case study opens in the page ready to run.
 
 Run:  python scripts/build_mafa_example.py
 """
@@ -25,7 +26,8 @@ import pandas as pd
 from shapely.ops import nearest_points
 
 ROOT = Path(__file__).resolve().parent.parent
-SRC = ROOT / "examples" / "mafa case study"
+OUT = ROOT / "examples" / "mafa"
+SRC = OUT / "raw"
 
 # Raw survey consumer_type -> MVP accepted customer_type.
 TYPE_MAP = {
@@ -112,16 +114,16 @@ def main() -> None:
     src_proj = nearest_points(centroid, roads.geometry.union_all())[1]
     src_ll = gpd.GeoSeries([src_proj], crs=utm).to_crs(4326).iloc[0]
 
-    df.to_csv(SRC / "customers.csv", index=False)
+    df.to_csv(OUT / "customers.csv", index=False)
     pd.DataFrame([{
         "source_id": "SRC0", "latitude": round(float(src_ll.y), 6), "longitude": round(float(src_ll.x), 6),
         "source_type": "grid_injection", "lv_voltage_kv": 0.4, "mv_voltage_kv": 11.0,
-    }]).to_csv(SRC / "source.csv", index=False)
+    }]).to_csv(OUT / "source.csv", index=False)
     gpd.read_file(SRC / "Roads_Mafa_edited.gpkg").to_crs(4326)[["geometry"]].to_file(
-        SRC / "roads.geojson", driver="GeoJSON")
+        OUT / "roads.geojson", driver="GeoJSON")
 
-    _write_catalogues(SRC)
-    print("Wrote MVP input set to", SRC)
+    _write_catalogues(OUT)
+    print("Wrote MVP input set to", OUT)
 
 
 def _write_catalogues(out: Path) -> None:
@@ -157,18 +159,29 @@ def _write_catalogues(out: Path) -> None:
         {"package_id": "SHS_T4", "service_tier": 4, "max_peak_kw": 2.20, "annual_kwh": 4000, "capex": 2100, "lifetime_years": 10, "annual_om_fraction": 0.035},
     ]).to_csv(out / "standalone_packages.csv", index=False)
 
+    # Every parameter the model uses is written explicitly, so the case study documents itself.
     # Larger zone radius + customer cap than the default so the settlement resolves into a few
     # big transformer zones (matching the bigger transformer catalogue).
     cost = {
-        "discount_rate": 0.10, "grid_asset_lifetime_years": 25,
+        # economics (typical year)
+        "discount_rate": 0.10, "grid_asset_lifetime_years": 25, "generation_lcoe_per_kwh": 0.25,
         "lv_connection_cost_per_customer": 120.0, "metering_protection_cost_per_customer": 60.0,
         "pole_cost": 140.0, "civil_logistics_multiplier": 1.3, "loss_value_per_kwh": 0.25, "loss_load_factor": 0.35,
-        "voltage_min_pu": 0.90, "voltage_max_pu": 1.05, "max_line_loading_percent": 100.0, "max_transformer_loading_percent": 100.0,
-        "dmax_lv_service_zone_m": 450.0, "lmax_lv_path_m": 700.0, "remote_branch_length_threshold_m": 300.0,
-        "branch_cost_per_customer_threshold": 700.0, "loss_threshold_percent": 8.0,
-        "max_lv_zone_radius_m": 360.0, "max_zone_customers": 140,
+        # electrical limits and design load
+        "voltage_min_pu": 0.90, "voltage_max_pu": 1.05, "max_line_loading_percent": 100.0,
+        "max_transformer_loading_percent": 100.0, "coincidence_factor": 0.6, "source_vm_pu": 1.0,
+        # MV/LV zoning
+        "clustering_criterion": "voltage_cap", "max_transformers": 12, "seed_diameter_m": 2000.0,
+        "max_cluster_diameter_m": 500.0, "max_lv_zone_radius_m": 360.0, "max_zone_customers": 140,
+        # diagnostics only (never gate a decision)
+        "branch_cost_per_customer_threshold": 700.0,
     }
     pd.DataFrame({"parameter": list(cost), "value": list(cost.values())}).to_csv(out / "cost_parameters.csv", index=False)
+
+    # Topology-engine knobs used for the documented results (README.md).
+    eng = {"max_user_connection_radius_m": 40.0, "max_users_per_pole": 12, "max_pole_span_m": 45.0,
+           "road_pole_spacing_m": 35.0}
+    pd.DataFrame({"parameter": list(eng), "value": list(eng.values())}).to_csv(out / "engineering_parameters.csv", index=False)
 
 
 if __name__ == "__main__":

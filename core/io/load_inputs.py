@@ -52,7 +52,9 @@ def load_standalone_packages(file: Any) -> pd.DataFrame:
     return schemas.normalize_standalone_packages(_read_csv(file))
 
 
-def load_cost_parameters(file: Any) -> Dict[str, float]:
+def _read_key_values(file: Any) -> Dict[str, Any]:
+    """Read a parameter file: YAML mapping, key/value CSV (``parameter,value`` or ``key,value``)
+    or a single-row wide CSV."""
     name = str(getattr(file, "name", file) or "")
     if name.endswith((".yaml", ".yml")):
         if hasattr(file, "read"):
@@ -60,16 +62,22 @@ def load_cost_parameters(file: Any) -> Dict[str, float]:
             data = yaml.safe_load(file.read())
         else:
             data = yaml.safe_load(Path(file).read_text())
-        return schemas.normalize_cost_parameters(dict(data or {}))
+        return dict(data or {})
     df = _read_csv(file)
-    # Accept either a key/value layout or a single-row wide layout.
     if {"parameter", "value"} <= set(df.columns):
-        params = dict(zip(df["parameter"].astype(str), df["value"]))
-    elif {"key", "value"} <= set(df.columns):
-        params = dict(zip(df["key"].astype(str), df["value"]))
-    else:
-        params = df.iloc[0].to_dict()
-    return schemas.normalize_cost_parameters(params)
+        return dict(zip(df["parameter"].astype(str), df["value"]))
+    if {"key", "value"} <= set(df.columns):
+        return dict(zip(df["key"].astype(str), df["value"]))
+    return df.iloc[0].to_dict()
+
+
+def load_cost_parameters(file: Any) -> Dict[str, float]:
+    return schemas.normalize_cost_parameters(_read_key_values(file))
+
+
+def load_engineering_parameters(file: Any) -> Dict[str, Any]:
+    """Topology-engine knobs (optional per project); defaults fill anything missing."""
+    return schemas.normalize_engineering_parameters(_read_key_values(file) if file is not None else None)
 
 
 def load_roads(file: Any) -> Optional[gpd.GeoDataFrame]:
