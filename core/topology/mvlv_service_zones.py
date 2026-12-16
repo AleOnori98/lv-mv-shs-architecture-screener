@@ -44,20 +44,22 @@ class MVLVPlan:
     mv_iterations: List[Dict[str, Any]] = field(default_factory=list)
 
 
-def _customer_kva(customers_df: pd.DataFrame, horizon_years: int) -> Dict[str, float]:
+def _customer_kva(customers_df: pd.DataFrame) -> Dict[str, float]:
     by = customers_df.set_index("customer_id")
-    p = by["peak_kw_now"] * (1.0 + by["growth_rate"]) ** horizon_years
+    p = by["peak_kw"]
     q = p * (((1.0 / by["power_factor"].clip(0.5, 1.0)) ** 2 - 1.0) ** 0.5)
     s = (p * p + q * q) ** 0.5
     return {str(k): float(v) for k, v in s.items()}
 
 
-def zone_apparent_power_kva(customer_ids: List[str], customers_df: pd.DataFrame, horizon_years: int) -> float:
-    kva = _customer_kva(customers_df, horizon_years)
-    # Coincident apparent power is the vector sum of P and Q, not the sum of |S|; recompute.
+def zone_apparent_power_kva(customer_ids: List[str], customers_df: pd.DataFrame) -> float:
+    """Coincident (factor 1.0) typical-year apparent power of a customer group [kVA].
+
+    The vector sum of P and Q, not the sum of |S|.
+    """
     by = customers_df.set_index("customer_id")
     rows = by.loc[[c for c in customer_ids if c in by.index]]
-    p = (rows["peak_kw_now"] * (1.0 + rows["growth_rate"]) ** horizon_years)
+    p = rows["peak_kw"]
     q = p * (((1.0 / rows["power_factor"].clip(0.5, 1.0)) ** 2 - 1.0) ** 0.5)
     return math.sqrt(float(p.sum()) ** 2 + float(q.sum()) ** 2)
 
@@ -81,7 +83,6 @@ def partition_service_zones(
     crs_epsg: int,
     *,
     customers_df: pd.DataFrame,
-    horizon_years: int,
     max_zone_radius_m: float,
     max_zone_kva: float,
     max_zone_customers: int = 80,
@@ -92,7 +93,7 @@ def partition_service_zones(
     xy = {str(cid): (float(g.x), float(g.y)) for cid, g in zip(sub["customer_id"], sub.geometry)}
     src = gpd.GeoSeries.from_xy([source["longitude"]], [source["latitude"]], crs="EPSG:4326").to_crs(epsg=crs_epsg).iloc[0]
     src_xy = (float(src.x), float(src.y))
-    kva = _customer_kva(customers_df, horizon_years)
+    kva = _customer_kva(customers_df)
 
     unassigned = set(xy)
     zones: List[List[str]] = []
@@ -227,7 +228,6 @@ def _split_over_cap(
     group: List[str],
     customers_engine_gdf: gpd.GeoDataFrame,
     customers_df: pd.DataFrame,
-    horizon_years: int,
     max_zone_kva: float,
     seed: int,
 ) -> List[List[str]]:
@@ -237,7 +237,7 @@ def _split_over_cap(
     singleton (unavoidable: no procurable transformer covers it) — the caller's
     post-condition allows singletons over cap.
     """
-    if len(group) <= 1 or zone_apparent_power_kva(group, customers_df, horizon_years) <= max_zone_kva:
+    if len(group) <= 1 or zone_apparent_power_kva(group, customers_df) <= max_zone_kva:
         return [sorted(group)]
     coords, ids = _coords_and_ids(group, customers_engine_gdf)
     try:
@@ -249,7 +249,7 @@ def _split_over_cap(
         return [[i] for i in ids]
     out: List[List[str]] = []
     for child in children:
-        out.extend(_split_over_cap(child, customers_engine_gdf, customers_df, horizon_years, max_zone_kva, seed))
+        out.extend(_split_over_cap(child, customers_engine_gdf, customers_df, max_zone_kva, seed))
     return out
 
 
@@ -257,7 +257,6 @@ def enforce_kva_cap(
     groups: List[List[str]],
     customers_engine_gdf: gpd.GeoDataFrame,
     customers_df: pd.DataFrame,
-    horizon_years: int,
     max_zone_kva: float,
     seed: int = 42,
 ) -> List[List[str]]:
@@ -271,7 +270,7 @@ def enforce_kva_cap(
     for g in groups:
         if not g:
             continue
-        out.extend(_split_over_cap(g, customers_engine_gdf, customers_df, horizon_years, max_zone_kva, seed))
+        out.extend(_split_over_cap(g, customers_engine_gdf, customers_df, max_zone_kva, seed))
     return out
 
 
@@ -283,7 +282,6 @@ def partition_zones(
     crs_epsg: int,
     *,
     customers_df: pd.DataFrame,
-    horizon_years: int,
     max_zone_kva: float,
     max_zone_radius_m: float,
     max_zone_customers: int,
@@ -303,7 +301,7 @@ def partition_zones(
     if criterion == "capacity":
         return partition_service_zones(
             customer_ids, customers_engine_gdf, source, crs_epsg,
-            customers_df=customers_df, horizon_years=horizon_years,
+            customers_df=customers_df,
             max_zone_radius_m=max_zone_radius_m, max_zone_kva=max_zone_kva,
             max_zone_customers=max_zone_customers,
         )
@@ -323,7 +321,7 @@ def partition_zones(
     else:
         raise ValueError(f"Unknown clustering_criterion: {criterion!r}")
 
-    return enforce_kva_cap(groups, customers_engine_gdf, customers_df, horizon_years, max_zone_kva, seed=seed)
+    return enforce_kva_cap(groups, customers_engine_gdf, customers_df, max_zone_kva, seed=seed)
 
 
 def size_stepup_kva(s_system_kva: float, sizing_margin: float, transformers_df: pd.DataFrame) -> float:
@@ -448,8 +446,6 @@ def build_mvlv_plan(
     eng: Dict[str, Any],
     customers_df: pd.DataFrame,
     transformers_df: pd.DataFrame,
-    *,
-    horizon_years: int,
 ) -> MVLVPlan:
     """One transformer service zone per customer group; MV trunk = MST over the transformers."""
     crs_epsg = int(crs_meta.get("projected_crs_epsg") or 32633)
@@ -475,7 +471,7 @@ def build_mvlv_plan(
             customers_engine_gdf, zroads, crs_meta,
             {"latitude": tx_latlon[0], "longitude": tx_latlon[1]}, eng, customer_ids=group,
         )
-        s_kva = zone_apparent_power_kva(group, customers_df, horizon_years)
+        s_kva = zone_apparent_power_kva(group, customers_df)
         tx = select_transformer(s_kva, transformers_df)
         zones.append({
             "zone_id": zid, "cluster_id": zid, "transformer_id": f"{zid}_{tx['transformer_id']}",

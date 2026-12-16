@@ -4,8 +4,9 @@ Replaces the legacy PyPSA validation backend. Two builders are provided:
   * :func:`build_lv_net` — flat LV network (Full LV and LV+Stand-alone cases).
   * :func:`build_mvlv_net` — LV core plus MV trunk + transformer service zones.
 
-Loads are aggregated to poles. Horizon demand applies per-customer growth:
-``P_h = P_now * (1 + growth) ** T``; reactive power from each customer's power factor.
+Loads are aggregated to poles. Typical-year design: each customer contributes its
+representative peak ``P = peak_kw * coincidence_factor`` (no demand growth); reactive power
+follows each customer's power factor.
 """
 from __future__ import annotations
 
@@ -34,14 +35,13 @@ def customer_lookup(customers_df) -> Dict[str, Dict[str, float]]:
     out: Dict[str, Dict[str, float]] = {}
     for _, r in customers_df.iterrows():
         out[str(r["customer_id"])] = {
-            "peak_kw_now": float(r["peak_kw_now"]),
+            "peak_kw": float(r["peak_kw"]),
             "power_factor": float(r["power_factor"]),
-            "growth_rate": float(r["growth_rate"]),
         }
     return out
 
 
-def _pq_kw(cids, lookup, horizon_years: int, apply_growth: bool, coincidence_factor: float = 1.0) -> tuple[float, float]:
+def _pq_kw(cids, lookup, coincidence_factor: float = 1.0) -> tuple[float, float]:
     """Aggregate active/reactive power at a pole.
 
     ``coincidence_factor`` scales the summed individual peaks: 1.0 = every customer at their peak
@@ -54,7 +54,7 @@ def _pq_kw(cids, lookup, horizon_years: int, apply_growth: bool, coincidence_fac
         c = lookup.get(str(cid))
         if c is None:
             continue
-        p = c["peak_kw_now"] * ((1.0 + c["growth_rate"]) ** horizon_years if apply_growth else 1.0) * cf
+        p = c["peak_kw"] * cf
         pf = min(max(c["power_factor"], 0.5), 1.0)
         p_kw += p
         q_kw += p * math.tan(math.acos(pf))
@@ -81,11 +81,15 @@ def build_lv_net(
     conductor_by_line: Dict[str, Dict[str, Any]],
     *,
     lv_kv: float,
-    horizon_years: int,
-    apply_growth: bool,
     coincidence_factor: float = 1.0,
+    slack_vm_pu: float = 1.0,
 ) -> PPModel:
-    """Flat LV pandapower network: a bus per pole, ext_grid at the slack pole."""
+    """Flat LV pandapower network: a bus per pole, ext_grid at the slack pole.
+
+    ``slack_vm_pu`` is the voltage held at the slack pole. For the flat LV cases it is the plant
+    sending voltage; when an MV/LV zone is sized on its own it is the **actual secondary voltage
+    of the zone transformer** (so the LV design only uses the voltage budget that is left).
+    """
     net = pp.create_empty_network(name="LV")
     lookup = customer_lookup(customers_df)
     model = PPModel(net=net)
@@ -94,7 +98,7 @@ def build_lv_net(
         bus = pp.create_bus(net, vn_kv=float(lv_kv), name=f"pole_{int(pid)}")
         model.bus_by_pole[int(pid)] = bus
 
-    pp.create_ext_grid(net, bus=model.bus_by_pole[topology.slack_pole_id], vm_pu=1.0, name="source")
+    pp.create_ext_grid(net, bus=model.bus_by_pole[topology.slack_pole_id], vm_pu=float(slack_vm_pu), name="source")
 
     edges = topology.edges_4326
     if edges is not None and not edges.empty:
@@ -106,7 +110,7 @@ def build_lv_net(
             model.lv_line_ids.append(lid)
 
     for pid, cids in topology.pole_customers.items():
-        p_kw, q_kw = _pq_kw(cids, lookup, horizon_years, apply_growth, coincidence_factor)
+        p_kw, q_kw = _pq_kw(cids, lookup, coincidence_factor)
         if p_kw <= 0:
             continue
         pp.create_load(net, bus=model.bus_by_pole[int(pid)], p_mw=p_kw / 1000.0, q_mvar=q_kw / 1000.0, name=f"load_{int(pid)}")
@@ -124,8 +128,6 @@ def build_mvlv_net(
     transformer_by_zone: Dict[str, Dict[str, Any]],
     lv_kv: float,
     mv_kv: float,
-    horizon_years: int,
-    apply_growth: bool,
     stepup_transformer: Dict[str, Any],
     coincidence_factor: float = 1.0,
     source_vm_pu: float = 1.0,
@@ -157,7 +159,7 @@ def build_mvlv_net(
                 model.line_index_by_id[lid] = idx
                 model.lv_line_ids.append(lid)
         for pid, cids in core.pole_customers.items():
-            p_kw, q_kw = _pq_kw(cids, lookup, horizon_years, apply_growth, coincidence_factor)
+            p_kw, q_kw = _pq_kw(cids, lookup, coincidence_factor)
             if p_kw > 0:
                 pp.create_load(net, bus=core_bus_by_pole[int(pid)], p_mw=p_kw / 1000.0, q_mvar=q_kw / 1000.0)
                 model.total_load_kw += p_kw
@@ -259,7 +261,7 @@ def build_mvlv_net(
                 model.line_index_by_id[lid] = li
                 model.lv_line_ids.append(lid)
         for pid, cids in ztopo.pole_customers.items():
-            p_kw, q_kw = _pq_kw(cids, lookup, horizon_years, apply_growth, coincidence_factor)
+            p_kw, q_kw = _pq_kw(cids, lookup, coincidence_factor)
             if p_kw > 0:
                 pp.create_load(net, bus=zbus_by_pole[int(pid)], p_mw=p_kw / 1000.0, q_mvar=q_kw / 1000.0)
                 model.total_load_kw += p_kw

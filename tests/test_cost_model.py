@@ -1,52 +1,73 @@
-"""Cost model + NPC aggregation."""
+"""Typical-year cost model: annualisation (CRF), annual running costs, avoided-cost gate."""
 from __future__ import annotations
 
+import math
 from types import SimpleNamespace
 
 import pandas as pd
 
-from core.economics.npc import annuity_factor, standalone_npc
+from core.economics.annualization import annualized_capex, capital_recovery_factor, standalone_annual_cost
 from core.economics import cost_model as cm
 from core.workflow.mvp_runner import _avoided_lv_cost
 
 
-def test_annuity_factor_matches_closed_form():
-    af = annuity_factor(0.10, 10)
-    assert abs(af - 6.1446) < 1e-3
+def test_crf_matches_closed_form():
+    # r(1+r)^n / ((1+r)^n - 1) at r=10 %, n=10 -> 0.162745
+    assert abs(capital_recovery_factor(0.10, 10) - 0.162745) < 1e-6
 
 
-def test_annuity_factor_zero_rate():
-    assert annuity_factor(0.0, 12) == 12.0
+def test_crf_zero_rate_is_straight_line():
+    assert capital_recovery_factor(0.0, 20) == 1.0 / 20
+
+
+def test_crf_repays_the_capital():
+    # The PV of n annual CRF payments equals the original capital (1 unit).
+    r, n = 0.08, 25
+    crf = capital_recovery_factor(r, n)
+    pv = sum(crf / (1 + r) ** t for t in range(1, n + 1))
+    assert abs(pv - 1.0) < 1e-9
+    assert abs(annualized_capex(1000.0, r, n) - 1000.0 * crf) < 1e-9
+
+
+def test_standalone_annual_cost_is_annualised_capex_plus_om():
+    pkg = {"capex": 700.0, "lifetime_years": 8, "annual_om_fraction": 0.04}
+    expected = 700.0 * capital_recovery_factor(0.08, 8) + 0.04 * 700.0
+    assert abs(standalone_annual_cost(pkg, 0.08) - expected) < 1e-9
 
 
 def test_cost_breakdown_totals():
     c = cm.CostBreakdown(lv_line_cost=1000, mv_line_cost=500, pole_cost=300, transformer_cost=2000,
-                         connection_metering_cost=400, standalone_npc=600, loss_pv_cost=250,
-                         generation_npc=1500)
+                         connection_metering_cost=400, grid_crf=0.1, standalone_annual_cost=600,
+                         loss_annual_cost=250, generation_annual_cost=1500)
     assert c.grid_capex == 1000 + 500 + 300 + 2000 + 400
-    assert c.total_npc == c.grid_capex + 600 + 250 + 1500
+    assert abs(c.grid_annualized_capex - 0.1 * c.grid_capex) < 1e-9
+    assert abs(c.total_annual_cost - (c.grid_annualized_capex + 600 + 250 + 1500)) < 1e-9
 
 
-def test_generation_present_value_levelises_grid_energy():
-    params = {"generation_lcoe_per_kwh": 0.25, "discount_rate": 0.10, "planning_horizon_years": 10}
-    # 10,000 kWh/yr levelised at 0.25 EUR/kWh over the horizon annuity.
-    expected = 0.25 * 10000.0 * annuity_factor(0.10, 10)
-    assert abs(cm.generation_present_value(10000.0, params) - expected) < 1e-6
-    # Disabled (zero LCOE) or no grid energy -> no generation cost.
-    assert cm.generation_present_value(10000.0, {**params, "generation_lcoe_per_kwh": 0.0}) == 0.0
-    assert cm.generation_present_value(0.0, params) == 0.0
+def test_unknown_losses_make_the_total_unknown_not_cheaper():
+    """C1: a diverged network has unknown losses (NaN) — never priced as zero."""
+    params = {"loss_load_factor": 0.3, "loss_value_per_kwh": 0.2}
+    assert math.isnan(cm.loss_annual_cost(float("nan"), params))
+    c = cm.CostBreakdown(lv_line_cost=1000, grid_crf=0.1, loss_annual_cost=float("nan"))
+    assert math.isnan(c.total_annual_cost)
+
+
+def test_generation_annual_cost_is_lcoe_times_grid_energy():
+    params = {"generation_lcoe_per_kwh": 0.25}
+    assert cm.generation_annual_cost(10000.0, params) == 0.25 * 10000.0
+    assert cm.generation_annual_cost(10000.0, {"generation_lcoe_per_kwh": 0.0}) == 0.0
+    assert cm.generation_annual_cost(0.0, params) == 0.0
+
+
+def test_loss_annual_cost_scales_design_peak_losses_to_a_year():
+    params = {"loss_load_factor": 0.3, "loss_value_per_kwh": 0.2}
+    assert abs(cm.loss_annual_cost(5.0, params) - 5.0 * 8760 * 0.3 * 0.2) < 1e-9
 
 
 def test_line_cost_uses_length_and_civil_multiplier():
     cond = {"L0": {"cost_per_m": 10.0}}
     length = {"L0": 100.0}
     assert cm.line_cost(cond, length, 1.2) == 100.0 * 10.0 * 1.2
-
-
-def test_loss_present_value_non_negative():
-    params = {"loss_load_factor": 0.3, "loss_value_per_kwh": 0.2, "discount_rate": 0.08, "planning_horizon_years": 15}
-    assert cm.loss_present_value(5.0, params) > 0
-    assert cm.loss_present_value(float("nan"), params) == 0.0
 
 
 def test_avoided_lv_cost_includes_service_drops_and_losses():
@@ -59,7 +80,7 @@ def test_avoided_lv_cost_includes_service_drops_and_losses():
         "loss_value_per_kwh": 0.2,
         "generation_lcoe_per_kwh": 0.25,
         "discount_rate": 0.08,
-        "planning_horizon_years": 15,
+        "grid_asset_lifetime_years": 25,
     }
     # Service drops are precomputed onto the candidate (metadata["service_drop_m"]); all poles in
     # the subtree are avoided (the boundary pole is upstream of the subtree, so it is not counted).
@@ -71,6 +92,7 @@ def test_avoided_lv_cost_includes_service_drops_and_losses():
         branch_losses_kw=1.0,
         metadata={"service_drop_m": 30.0},
     )
+    crf = cm.grid_crf(params)
     ctx = {
         "lv_conductors": pd.DataFrame(
             [
@@ -80,17 +102,17 @@ def test_avoided_lv_cost_includes_service_drops_and_losses():
         ),
         "params": params,
         "annual_kwh_by_id": {"C1": 1000.0, "C2": 500.0},
-        "T": int(params["planning_horizon_years"]),
+        "grid_crf": crf,
         "discount": float(params["discount_rate"]),
     }
 
-    expected_base = (
+    capex = (
         100.0  # branch cost (internal lines + entry edge)
         + 30.0 * 2.0 * 1.2  # service drops with cheapest LV conductor
         + 2 * (100.0 + 50.0)  # connection and metering
         + 3 * 120.0 * 1.2  # all subtree poles avoided
-        + cm.generation_present_value(1500.0, params)  # avoided grid generation for C1 + C2
     )
-    expected = expected_base + cm.loss_present_value(1.0, params)
-
-    assert _avoided_lv_cost(cluster, ctx) == expected
+    expected = (capex * crf
+                + cm.generation_annual_cost(1500.0, params)  # avoided grid generation for C1 + C2
+                + cm.loss_annual_cost(1.0, params))
+    assert abs(_avoided_lv_cost(cluster, ctx) - expected) < 1e-9

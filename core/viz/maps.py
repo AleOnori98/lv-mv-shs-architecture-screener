@@ -83,12 +83,11 @@ def _bus_voltage_color(vm_pu: float | None, v_min: float, v_max: float, *, nonco
 
 
 def _map_model_and_outcome(case, scenario: str):
-    scenario = str(scenario or "horizon").lower()
-    if scenario == "now":
-        return getattr(case, "model_now", None), getattr(case, "outcome_now", None)
+    """``design`` (diversified typical-year peak) or ``stress`` (coincident peak, factor 1.0)."""
+    scenario = str(scenario or "design").lower()
     if scenario in ("stress", "coincident"):
         return getattr(case, "model_stress", None), getattr(case, "outcome_stress", None)
-    return getattr(case, "model", None), getattr(case, "outcome_horizon", None)
+    return getattr(case, "model", None), getattr(case, "outcome_design", None)
 
 
 def _line_voltage_info(model, outcome, line_id: str) -> dict[str, float] | None:
@@ -453,7 +452,7 @@ def input_map(customers_df: pd.DataFrame, source: Dict[str, Any], roads=None) ->
         tooltip = (
             f"{html.escape(str(row.get('customer_id', 'customer')))}"
             f" | {html.escape(customer_type)}"
-            f" | peak {float(row.get('peak_kw_now', 0.0)):.2f} kW"
+            f" | peak {float(row.get('peak_kw', 0.0)):.2f} kW"
         )
         folium.CircleMarker(
             [float(row["latitude"]), float(row["longitude"])],
@@ -482,7 +481,7 @@ def peak_demand_map(customers_df: pd.DataFrame, source: Dict[str, Any], roads=No
     m = folium.Map(location=center, zoom_start=14, tiles="OpenStreetMap", control_scale=True)
     _add_roads(m, roads)
 
-    peaks = pd.to_numeric(customers_df["peak_kw_now"], errors="coerce").fillna(0.0).clip(lower=0.0)
+    peaks = pd.to_numeric(customers_df["peak_kw"], errors="coerce").fillna(0.0).clip(lower=0.0)
     min_peak = float(peaks.min()) if not peaks.empty else 0.0
     max_peak = float(peaks.max()) if not peaks.empty else 0.0
     if max_peak > min_peak:
@@ -567,12 +566,12 @@ def case_map(
     customers_df: pd.DataFrame,
     source: Dict[str, Any],
     *,
-    stress_scenario: str = "horizon",
-    scenario_label: str = "horizon",
+    stress_scenario: str = "design",
+    scenario_label: str = "design peak",
     constraints: Dict[str, Any] | None = None,
 ) -> folium.Map:
     center = [source["latitude"], source["longitude"]]
-    m = folium.Map(location=center, zoom_start=14, tiles="cartodbpositron", control_scale=True)
+    m = folium.Map(location=center, zoom_start=14, tiles="OpenStreetMap", control_scale=True)
     model, outcome = _map_model_and_outcome(case, stress_scenario)
     c = _constraints(constraints)
     nonconverged = bool(outcome is not None and not bool(getattr(outcome, "converged", False)))

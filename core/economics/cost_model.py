@@ -1,30 +1,51 @@
-"""CAPEX and present-value-of-losses costing for a candidate architecture."""
+"""Typical-year cost of a candidate architecture.
+
+Grid investments are reported as CAPEX (for transparency) and enter the comparison as an
+equivalent annual cost: ``grid_capex * CRF(discount_rate, grid_asset_lifetime_years)``.
+Generation, losses and stand-alone systems are annual costs of the same representative year.
+"""
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any, Dict
 
-from .npc import annuity_factor
+from .annualization import capital_recovery_factor
+
+HOURS_PER_YEAR = 8760.0
 
 
 @dataclass
 class CostBreakdown:
+    # One-off grid investments (CAPEX, MU).
     lv_line_cost: float = 0.0
     mv_line_cost: float = 0.0
     pole_cost: float = 0.0
     transformer_cost: float = 0.0
     connection_metering_cost: float = 0.0
-    standalone_npc: float = 0.0
-    loss_pv_cost: float = 0.0
-    generation_npc: float = 0.0
+    # CRF used to annualise the grid CAPEX.
+    grid_crf: float = 0.0
+    # Annual costs of the typical year (MU/yr).
+    standalone_annual_cost: float = 0.0
+    loss_annual_cost: float = 0.0          # NaN when the power flow did not converge (unknown)
+    generation_annual_cost: float = 0.0
 
     @property
     def grid_capex(self) -> float:
         return self.lv_line_cost + self.mv_line_cost + self.pole_cost + self.transformer_cost + self.connection_metering_cost
 
     @property
-    def total_npc(self) -> float:
-        return self.grid_capex + self.standalone_npc + self.loss_pv_cost + self.generation_npc
+    def grid_annualized_capex(self) -> float:
+        return self.grid_capex * self.grid_crf
+
+    @property
+    def total_annual_cost(self) -> float:
+        """Equivalent annual cost of the candidate (NaN if its losses are unknown)."""
+        return self.grid_annualized_capex + self.standalone_annual_cost + self.loss_annual_cost + self.generation_annual_cost
+
+
+def grid_crf(cost_params: Dict[str, Any]) -> float:
+    return capital_recovery_factor(float(cost_params["discount_rate"]), float(cost_params["grid_asset_lifetime_years"]))
 
 
 def line_cost(conductor_by_line: Dict[str, Dict[str, Any]], length_by_line: Dict[str, float], civil_multiplier: float) -> float:
@@ -51,25 +72,27 @@ def transformer_capex(transformers: list[Dict[str, Any]]) -> float:
     return total
 
 
-def generation_present_value(annual_kwh_total: float, cost_params: Dict[str, float]) -> float:
-    """PV of the mini-grid generation cost for grid-served energy over the planning horizon.
+def generation_annual_cost(annual_kwh_total: float, cost_params: Dict[str, float]) -> float:
+    """Annual mini-grid generation cost for the grid-served energy of the typical year.
 
-    ``annual_kwh_total`` is the grid-served annual energy (sum of ``annual_kwh_now`` over grid
-    customers). It is levelised at ``generation_lcoe_per_kwh`` and discounted with the horizon
-    annuity factor. Stand-alone customers are excluded here — their generation cost is already
-    inside the SHS package NPC — so grid and stand-alone are compared on the same footing.
+    ``annual_kwh_total`` is the sum of ``annual_kwh`` over grid customers, priced at
+    ``generation_lcoe_per_kwh``. Stand-alone customers are excluded — their generation is
+    inside the SHS package cost — so grid and stand-alone are compared on the same footing.
     """
     lcoe = float(cost_params.get("generation_lcoe_per_kwh", 0.0) or 0.0)
     kwh = float(annual_kwh_total or 0.0)
     if lcoe <= 0.0 or kwh <= 0.0:
         return 0.0
-    return lcoe * kwh * annuity_factor(float(cost_params["discount_rate"]), int(cost_params["planning_horizon_years"]))
+    return lcoe * kwh
 
 
-def loss_present_value(losses_kw: float, cost_params: Dict[str, float]) -> float:
-    """PV of annual loss energy cost over the horizon (snapshot losses scaled to a year)."""
-    if losses_kw is None or losses_kw != losses_kw:  # NaN guard
-        return 0.0
-    annual_kwh = float(losses_kw) * 8760.0 * float(cost_params["loss_load_factor"])
-    annual_cost = annual_kwh * float(cost_params["loss_value_per_kwh"])
-    return annual_cost * annuity_factor(float(cost_params["discount_rate"]), int(cost_params["planning_horizon_years"]))
+def loss_annual_cost(losses_kw: float, cost_params: Dict[str, float]) -> float:
+    """Annual cost of network losses: design-peak losses scaled to a year by the loss load factor.
+
+    Returns NaN when ``losses_kw`` is NaN (power flow did not converge): the losses of a
+    collapsed network are *unknown*, never zero, so such a candidate cannot look cheap.
+    """
+    if losses_kw is None or (isinstance(losses_kw, float) and math.isnan(losses_kw)):
+        return float("nan")
+    annual_kwh = float(losses_kw) * HOURS_PER_YEAR * float(cost_params["loss_load_factor"])
+    return annual_kwh * float(cost_params["loss_value_per_kwh"])

@@ -9,12 +9,16 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.workflow.mvp_runner import _select_standalone_clusters, detect_mvlv_subtree_candidates
+from core.workflow.mvp_runner import (
+    STANDALONE_SELECTED_REASON,
+    _select_standalone_clusters,
+    detect_mvlv_subtree_candidates,
+)
 
 
 def _selection_ctx(inputs):
     return {"customers": inputs["customers"], "packages": inputs["standalone_packages"],
-            "T": 15, "discount": 0.08, "log": []}
+            "discount": 0.08, "log": []}
 
 
 # --- The shared selection helper is purely economic, with no threshold gate ---------------
@@ -27,15 +31,15 @@ def test_select_standalone_screen_is_purely_economic(mvp, inputs):
     ctx = _selection_ctx(inputs)
     cand = SimpleNamespace(cluster_id="X", customer_ids=ids, standalone_eligible_precheck=True)
 
-    # Avoided cost dominates SHS NPC -> selected.
-    sel, assign, npc = _select_standalone_clusters(ctx, [cand], lambda c, x: 1e15, "Arch", "CID")
-    assert set(sel) == set(ids) and npc > 0
+    # Avoided cost dominates the SHS annual cost -> selected.
+    sel, assign, cost = _select_standalone_clusters(ctx, [cand], lambda c, x: 1e15, "Arch", "CID")
+    assert set(sel) == set(ids) and cost > 0
     assert all(a["architecture"] == "Arch" and a["cluster_id"] == "X" and a["status"] == "standalone"
                for a in assign.values())
 
     # Zero avoided cost -> grid cheaper -> kept.
-    sel2, _, npc2 = _select_standalone_clusters(ctx, [cand], lambda c, x: 0.0, "Arch", "CID")
-    assert sel2 == [] and npc2 == 0.0
+    sel2, _, cost2 = _select_standalone_clusters(ctx, [cand], lambda c, x: 0.0, "Arch", "CID")
+    assert sel2 == [] and cost2 == 0.0
 
     # Eligibility precheck (feasibility) is the only non-economic gate.
     blocked = SimpleNamespace(cluster_id="Y", customer_ids=ids, standalone_eligible_precheck=False)
@@ -62,7 +66,7 @@ def test_select_standalone_greedy_no_double_claim(mvp, inputs):
 
 def test_detect_mvlv_subtree_candidates_empty_without_plan(inputs):
     ctx = {"customers": inputs["customers"], "params": inputs["cost_parameters"],
-           "T": 15, "lv_conductors": inputs["lv_conductors"]}
+           "lv_conductors": inputs["lv_conductors"]}
     assert detect_mvlv_subtree_candidates(SimpleNamespace(plan=None, conductor_by_line={}), ctx) == []
     assert detect_mvlv_subtree_candidates(SimpleNamespace(plan=SimpleNamespace(zones=[]), conductor_by_line={}), ctx) == []
 
@@ -90,4 +94,4 @@ def test_thresholds_are_diagnostic_not_gating(mvp):
     log = mvp.decision_log
     chosen = log[(log["step"] == "standalone") & (log["decision"] == "standalone")]
     if not chosen.empty:
-        assert (chosen["reason"] == "NPC_SA < avoided grid cost").all()
+        assert (chosen["reason"] == STANDALONE_SELECTED_REASON).all()

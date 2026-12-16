@@ -87,7 +87,7 @@ def standalone_customers_gdf(case, customers_df: pd.DataFrame) -> gpd.GeoDataFra
     if sub.empty:
         return gpd.GeoDataFrame({"customer_id": []}, geometry=[], crs="EPSG:4326")
     geoms = [Point(lon, lat) for lon, lat in zip(sub["longitude"], sub["latitude"])]
-    keep = sub[["customer_id", "customer_type", "demand_tier", "peak_kw_now"]].copy()
+    keep = sub[["customer_id", "customer_type", "demand_tier", "peak_kw"]].copy()
     return gpd.GeoDataFrame(keep, geometry=geoms, crs="EPSG:4326")
 
 

@@ -5,7 +5,7 @@ branch that detaches at a fork — rather than threshold-defined "remote cluster
 builder serves the Full-LV tree (Case B) and each MV/LV zone's LV tree (Case D). Engineering
 thresholds (``dmax``, ``lmax``, branch cost/customer, undervoltage, largest-conductor use) are
 computed here only as **diagnostic** ``reasons``; they no longer gate the SHS decision, which is
-made purely on economics in the workflow (SHS NPC vs avoided grid cost).
+made purely on economics in the workflow (SHS annual cost vs avoided annual grid cost).
 """
 from __future__ import annotations
 
@@ -27,9 +27,8 @@ class Cluster:
     branch_root: int
     boundary_node: int
     n_customers: int
-    peak_kw_now: float
-    peak_kw_horizon: float
-    annual_kwh_now: float
+    peak_kw: float
+    annual_kwh: float
     path_length_m: float
     branch_length_m: float
     branch_cost: float
@@ -51,7 +50,6 @@ def subtree_clusters(
     *,
     conductor_by_line: Dict[str, Dict[str, Any]],
     cost_params: Dict[str, float],
-    horizon_years: int,
     largest_conductor_id: str,
     full_model=None,
     bus_by_pole: Optional[Dict[int, int]] = None,
@@ -117,9 +115,8 @@ def subtree_clusters(
         cluster = Cluster(
             cluster_id=f"{id_prefix}{i:02d}", customer_ids=sorted(cust_ids), pole_ids=sorted(poles),
             branch_edge_ids=edge_ids, branch_root=int(st.branch_root), boundary_node=int(st.boundary_node),
-            n_customers=len(cust_ids), peak_kw_now=float(rows["peak_kw_now"].sum()),
-            peak_kw_horizon=float((rows["peak_kw_now"] * (1.0 + rows["growth_rate"]) ** horizon_years).sum()),
-            annual_kwh_now=float(rows["annual_kwh_now"].sum()),
+            n_customers=len(cust_ids), peak_kw=float(rows["peak_kw"].sum()),
+            annual_kwh=float(rows["annual_kwh"].sum()),
             path_length_m=float(plengths.get(st.branch_root, 0.0)), branch_length_m=branch_len,
             branch_cost=branch_cost, branch_cost_per_customer=cost_per_cust,
             branch_losses_kw=branch_losses_kw, min_voltage=min_v, max_line_loading=max_ll,
@@ -138,13 +135,12 @@ def detect_lv_subtrees(
     conductor_by_line: Dict[str, Dict[str, Any]],
     full_model,
     cost_params: Dict[str, float],
-    horizon_years: int,
     largest_conductor_id: str,
 ) -> List[Cluster]:
     """Terminal-subtree SHS candidates for the Full-LV tree (Case B)."""
     return subtree_clusters(
         topology, customers_df, conductor_by_line=conductor_by_line, cost_params=cost_params,
-        horizon_years=horizon_years, largest_conductor_id=largest_conductor_id,
+        largest_conductor_id=largest_conductor_id,
         full_model=full_model, bus_by_pole=getattr(topology, "bus_by_pole", {}), id_prefix="CL",
     )
 

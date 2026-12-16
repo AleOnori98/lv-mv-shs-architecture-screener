@@ -10,11 +10,10 @@ The generated `customers.csv` keeps the original consumer coordinates and maps a
 `household` consumers to the MVP customer schema. Because the source layer does not provide
 per-customer demand, the aggregate profile is distributed evenly across the 128 households:
 
-- total present peak: approximately 16.7 kW
+- total peak (sum of customer peaks): approximately 16.7 kW
 - total annual demand: approximately 49.3 MWh/year
 - demand tier: 2
 - power factor: 0.95
-- annual growth: 4%
 - `must_connect_flag`: false
 - `can_be_standalone_flag`: true
 

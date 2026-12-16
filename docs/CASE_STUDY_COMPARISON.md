@@ -8,15 +8,25 @@ of stand-alone systems (SHS)?
 This is a **preliminary** study intended to demonstrate that the methodology is *sensitive*
 to these parameters and to size the effect, not to produce a validated plan for either site.
 
-> ⚠️ **Predates the generation-LCOE and coincidence-factor update (2026-07).** The NPC figures,
-> per-customer costs, percentages and component-breakdown figures below were produced **before**
-> mini-grid generation cost (a levelised LCOE on grid-served energy) was added to `total_npc` and
-> before the design power flow moved to a diversified coincidence factor (0.6). With generation cost
-> included, absolute NPCs are substantially higher and generation is typically the largest single
-> component — so the "LV line + connection capex dominate NPC" narrative below no longer holds in
-> absolute terms. The **direction** of the geometry-driven comparison (compact is cheaper than
-> dispersed) is expected to survive, but the magnitudes need a re-run before citing. Numbers here are
-> retained only as the pre-update baseline.
+> ⚠️ **Baseline from an earlier model version — re-analysis pending.** The tables and narrative in
+> §2–§5 were produced with the former **15-year NPC model with demand growth**, before the mini-grid
+> generation LCOE, the diversified coincidence factor, the MV/LV voltage-budget coupling and the
+> **typical-year** (annualised-cost, no-growth) methodology were introduced. They are kept only as that
+> baseline and should not be cited.
+>
+> The **figures** (`figures/*.png`) and `figures/case_metrics.json` have been **regenerated** with the
+> current typical-year model (`python scripts/compare_case_studies.py`). Headline of the re-run:
+>
+> | | Mafa (dispersed) | NGA-dense (compact) |
+> |---|---|---|
+> | Recommended | **D** — MV/LV + Stand-alone, 3 transformer zones | **B** — LV + Stand-alone, no transformer |
+> | Annual cost (typical year) | 163 k/yr | 105 k/yr (**−35 %**) |
+> | SHS customers / grid coverage | 109 / 54.6 % | 165 / 31.2 % |
+>
+> The direction of the geometry effect (compact is cheaper; dispersion needs an MV backbone) survives,
+> but stand-alone systems are now selected in **both** settlements, because the generation LCOE — the
+> largest cost component — is credited to SHS customers who leave the grid. The "SHS never selected in
+> the compact case" finding below therefore **no longer holds**.
 
 ---
 
@@ -89,7 +99,7 @@ monocentric, densely built village with its institutions clustered around the gr
 | Min voltage (horizon) | 0.938 pu | 0.944 pu | — |
 | Max line / transformer loading | 93 % / 66 % | 98 % / 76 % | — |
 
-![NPC by component](figures/npc_breakdown.png)
+![Typical-year cost by component (regenerated with the current model)](figures/annual_cost_breakdown.png)
 
 ---
 

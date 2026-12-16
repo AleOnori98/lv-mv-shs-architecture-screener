@@ -21,6 +21,11 @@ Units: power **kW/kVAr/kVA**, energy **kWh**, length **m**, voltage **kV** (per-
 where noted), money in generic monetary units (MU). All source citations point to the current
 code.
 
+**Typical-year design.** All engines work on **one representative year**: one peak $P_i$ and one
+annual energy $E_i$ per customer, no demand growth, no planning horizon. Money is compared as an
+**equivalent annual cost**: an investment costs $\text{capex}\cdot CRF(r,n)$ per year, with
+$CRF(r,n)=\frac{r(1+r)^n}{(1+r)^n-1}$ over the asset's lifetime $n$.
+
 ---
 
 ## 0. Shared electrical foundation (context for all three engines)
@@ -31,13 +36,12 @@ All three engines are validated on the **same** steady-state model, so it is wor
   capacitance neglected `c_nf_per_km = 0`). No time series — every check is a **peak snapshot**.
 - **Per-customer load** at a snapshot (`pandapower_builder._pq_kw`):
 
-  $$P_i = P_i^{\text{now}}\,(1+g_i)^{T}\cdot cf, \qquad Q_i = P_i\tan\!\big(\arccos pf_i\big),\quad pf_i\in[0.5,1.0]$$
+  $$P_i^{\text{snap}} = P_i\cdot cf, \qquad Q_i^{\text{snap}} = P_i^{\text{snap}}\tan\!\big(\arccos pf_i\big),\quad pf_i\in[0.5,1.0]$$
 
-  with growth $g_i$, horizon $T$, and a **coincidence factor** $cf$. Loads are aggregated to the
-  pole the customer is tied to: $P_{\text{pole}}=\sum_{i\in\text{pole}}P_i$.
-- **Three snapshots** are evaluated per candidate: *now* (design, $cf=0.6$, no growth), *horizon*
-  (design, $cf=0.6$, with growth — **this is what gates feasibility**), and a *coincident-peak
-  stress* ($cf=1.0$, with growth — **reported only, never gates**).
+  with the typical-year peak $P_i$ and a **coincidence factor** $cf$. Loads are aggregated to the
+  pole the customer is tied to: $P_{\text{pole}}=\sum_{i\in\text{pole}}P_i^{\text{snap}}$.
+- **Two snapshots** are evaluated per candidate: the *design peak* ($cf=0.6$ — **this is what gates
+  feasibility**) and a *coincident-peak stress* ($cf=1.0$ — **reported only, never gates**).
 - **Feasibility** = power flow converged **and** $v_{\min}\ge 0.90$, $v_{\max}\le 1.05$,
   line loading $\le 100\%$, transformer loading $\le 100\%$ (`electrical/validation.py`).
 - **Iterative conductor sizing** (`conductor_sizing.size_conductors`): start every line on the
@@ -161,7 +165,7 @@ source point. Total LV length $= \sum_{e}\ell_e$.
 > construction**; `capacity` is the legacy greedy farthest-first packing. **All three respect the
 > transformer kVA cap** (any cluster exceeding the largest procurable rating is split). Each zone gets
 > one transformer at its **centroid, snapped to the nearest road**, sized to the zone's **coincident**
-> horizon kVA. Transformers are tied to the source by an **MST medium-voltage trunk**. The plant is now
+> kVA. Transformers are tied to the source by an **MST medium-voltage trunk**. The plant is now
 > modelled honestly: a **single slack on the plant LV bus** at the sending voltage, an **explicit
 > step-up transformer** (LV→MV, sized to the settlement's system peak, allowed to exceed the catalogue)
 > feeding the MV backbone, and step-downs at each zone — replacing the earlier shortcut of a fixed
@@ -210,10 +214,10 @@ The transformer LV winding is tied to the zone's **slack pole** (the pole neares
 by a closed zero-impedance bus–bus switch.
 
 **Sizing** (`zone_apparent_power_kva` + `select_transformer`). Zone apparent power uses the
-**coincident** horizon peak (vector sum of P and Q, **$cf=1.0$**, i.e. no diversity — conservative
+**coincident** typical-year peak (vector sum of P and Q, **$cf=1.0$**, i.e. no diversity — conservative
 on purpose):
 
-$$P_z=\sum_{i\in z}P_i^{\text{now}}(1+g_i)^{T},\quad
+$$P_z=\sum_{i\in z}P_i,\quad
 Q_z=\sum_{i\in z}P_i\tan(\arccos pf_i),\quad
 S_z=\sqrt{P_z^2+Q_z^2}$$
 
@@ -240,15 +244,28 @@ $v_k\%, v_{kr}\%, p_{fe}, i_0\%$) → the zone's local LV tree. The step-up is s
 coincident system peak (`build_stepup_spec`), may exceed the catalogue (a project-procured unit), and its
 CAPEX is included in the transformer cost.
 
-**MV conductor sizing** (`_build_mvlv`). The zone LV conductors are sized first (Engine-0 loop, per
-zone). Then the **MV conductor is swept by rank** — the whole trunk uses **one** conductor type —
-rebuilding and re-solving the full network until it is feasible.
+**MV conductor sizing & voltage budget** (`_build_mvlv_at`). The step-up, the MV line and the zone
+transformer drop the voltage before the LV network begins (typically to ~0.97 pu at the transformer
+secondary), so MV and LV share **one** voltage allowance $1-v_{\min}$. The zone LV conductors are first
+sized (Engine-0 loop) with the slack at the sending voltage; then the full MV/LV network is solved and:
+
+1. feasible → stop;
+2. converged, and a zone was sized for a secondary voltage that differs from the **delivered** one
+   $V^{\text{sec}}_z$ by more than 0.002 pu → **re-size that zone's LV with its slack at $V^{\text{sec}}_z$**
+   and re-solve;
+3. otherwise → **upgrade the MV conductor** one rank (the whole trunk uses **one** conductor type),
+   which raises the secondary voltages, and re-solve; stop when no larger MV conductor exists.
+
+So every zone's LV design only uses the part of the voltage allowance that is actually left after the
+upstream drop. (Previously the zones were sized as if fed at 1.00 pu and only the MV conductor was swept,
+which could leave large villages infeasible at ~0.88 pu however many transformers were added.)
 
 ### 2.5 Electrical assumptions embedded here
 
 | Assumption | Consequence |
 |---|---|
 | **Explicit step-up transformer** (updated) | Single slack on the **plant LV bus** at `source_vm_pu` (default 1.0); an explicit LV→MV step-up feeds the MV backbone with real impedance. Retires the fixed 1.04-pu-on-MV-bus shortcut (the OLTC is still not modelled). |
+| **Shared MV/LV voltage budget** (new) | Each zone's LV is sized at the voltage delivered at its transformer secondary (iterated with the MV conductor choice). No transformer taps / 0.42 kV secondaries are modelled, which would give back some of the allowance. |
 | **`k` chosen by criterion** (updated) | `voltage_cap` picks the **minimum** `k` the power flow allows (backtracking); `distance_cap` guarantees cluster diameter ≤ cap; `capacity` is the legacy packing. The kVA cap is enforced under all three. Zones still ignore *joint* MV-length minimisation. |
 | Transformer at **unweighted centroid** | Not the kVA-weighted load centroid, so intra-zone LV $\Delta V$ isn't minimised by placement. |
 | Sizing on **coincident $cf=1.0$**, network validated at **$cf=0.6$** | Transformer is rated for a harsher peak than the LV design PF it's checked against (deliberately conservative — but a documented mismatch). |
@@ -278,7 +295,7 @@ rebuilding and re-solving the full network until it is feasible.
    centroid material?
 4. **Double safety margin & coincidence mismatch.** Sizing at $cf=1.0$ **and** capping at
    derated/1.2 **and** targeting 1.2·S: is the stacked conservatism justified, or is it oversizing
-   transformers (and inflating the MV/LV NPC unfairly vs. LV)?
+   transformers (and inflating the MV/LV annual cost unfairly vs. LV)?
 5. **Discrete catalogue & losses in sizing.** Transformer choice ignores its own no-load ($p_{fe}$)
    and load losses in the *economic* sizing — only the CAPEX ($\text{cost\_fixed}+\text{cost\_per\_kVA}\cdot sn$)
    enters. Should lifetime loss cost drive the sizing/selection, not just the loading constraint?
@@ -290,15 +307,15 @@ rebuilding and re-solving the full network until it is feasible.
 ## 3. Engine 3 — SHS economic screening (terminal subtrees)
 
 *Source: `core/topology/subtree_candidates.py`, `core/topology/branch_detection.py`,
-`core/economics/{standalone,npc,cost_model}.py`, `mvp_runner._avoided_grid_cost` /
+`core/economics/{standalone,annualization,cost_model}.py`, `mvp_runner._avoided_grid_cost` /
 `_select_standalone_clusters`.*
 
 ### 3.1 Discursive summary (for the talk)
 
 > *"Instead of asking 'which customers look remote', we enumerate the **terminal subtrees** of the
 > radial grid — every maximal leaf branch that detaches at a fork node — and ask a purely economic
-> question of each: is the net present cost of solar home systems for **all** its customers cheaper
-> than the **marginal grid cost we'd avoid** by cutting that branch off? Because subtrees nest — a
+> question of each: is the yearly cost of solar home systems for **all** its customers cheaper
+> than the **marginal yearly grid cost we'd avoid** by cutting that branch off? Because subtrees nest — a
 > remote hamlet contains its own stubs — we screen coarsest-first and let a claimed-set stop
 > double-counting. Crucially the decision is threshold-free: the old 'too far / too long' rules are
 > now diagnostics only. The screen runs identically on the flat-LV tree (giving Case B) and inside
@@ -320,52 +337,50 @@ node with $\ge 2$ children. For each fork $B$ and child $c$, the candidate is th
 $$\ell^{\text{br}}=\!\!\sum_{e\in\text{branch}}\!\!\ell_e,\quad
 C^{\text{br}}=\!\!\sum_{e\in\text{branch}}\!\!\ell_e\cdot \text{cost/m}_e\cdot m_{\text{civil}},\quad
 s^{\text{br}}=\!\!\sum_{i\in\text{sub}}\!\! s_i,\quad
-P^{\text{br}}_{\text{hor}}=\!\!\sum_{i}\! P_i^{\text{now}}(1+g_i)^T$$
+P^{\text{br}}=\!\!\sum_{i}\! P_i$$
 
 with civil multiplier $m_{\text{civil}}=1.2$. For **Case B** the branch also slices min-voltage,
 max-loading and branch $I^2R$ losses from the solved full-LV power flow; for **Case D** zones these
 are not sliced (no per-zone PF cut). The old distance/path thresholds survive only as **diagnostic
 flags** (`_score`) and never gate anything.
 
-### 3.3 Method — SHS eligibility & package NPC
+### 3.3 Method — SHS eligibility & package annual cost
 
 **Eligibility** (subtree passes only if **every** customer passes — one veto blocks the branch):
 
 $$\text{must\_connect}_i=\text{False},\quad \text{can\_be\_standalone}_i=\text{True},\quad
-\exists\,\text{pkg}:\ \text{tier}\ge d_i,\ \max\!P_{kW}\ge P_i^{\text{now}}(1+g_i)^T,\ \text{annual\_kWh}\ge \text{kWh}_i$$
+\exists\,\text{pkg}:\ \text{tier}\ge d_i,\ \max\!P_{kW}\ge P_i,\ \text{annual\_kWh}\ge E_i$$
 
-**Cheapest eligible package per customer**; cluster NPC $=\sum_i$ package NPC. Package NPC
-(`standalone_npc`) over horizon $T$ at rate $r$:
+**Cheapest eligible package per customer**; cluster cost $=\sum_i$ package annual cost
+(`standalone_annual_cost`), with package lifetime $L$ and rate $r$:
 
-$$\text{NPC}_{\text{pkg}} = \text{capex} + f_{OM}\,\text{capex}\cdot AF(r,T)
-+ \!\!\sum_{t=L,2L,\dots<T}\!\! \frac{f_{\text{repl}}\,\text{capex}}{(1+r)^t}
--\frac{\text{salvage}}{(1+r)^T},\quad AF(r,T)=\frac{1-(1+r)^{-T}}{r}$$
+$$C^{\text{SHS}}_{\text{pkg}} = \text{capex}\cdot CRF(r,L) + f_{OM}\,\text{capex}$$
 
-with lifetime $L$, replacements at each full lifetime strictly before $T$, and a linear
-residual-life salvage credit.
+Annualising over the package's own lifetime already represents buying it again at the end of each
+life, so there are no separate replacement or salvage terms.
 
 ### 3.4 Method — avoided grid cost & selection
 
 **Marginal avoided grid cost** if a subtree goes off-grid (`_avoided_grid_cost`):
 
-$$\text{avoided}= C^{\text{br}}
+$$\text{avoided}= \Big[C^{\text{br}}
 + s^{\text{br}}\cdot\text{cost/m}^{\text{LV}}_{\text{cheapest}}\cdot m_{\text{civil}}
 + n\big(c_{\text{conn}}+c_{\text{meter}}\big)
-+ n_{\text{poles}}\,c_{\text{pole}}\,m_{\text{civil}}
-+ \underbrace{\text{PV}\big(\text{gen LCOE}\cdot\!\sum_i \text{kWh}_i\big)}_{\text{avoided grid generation, BOTH screens}}
-\;\big[\,+\,\text{PV}(\text{branch losses})\,\big]$$
++ n_{\text{poles}}\,c_{\text{pole}}\,m_{\text{civil}}\Big]\cdot CRF(r,n_{\text{grid}})
++ \underbrace{\text{LCOE}_{\text{gen}}\cdot\!\sum_i E_i}_{\text{avoided grid generation, BOTH screens}}
+\;\big[\,+\,C^{\text{loss}}_{\text{annual}}(\text{branch})\,\big]$$
 
-- **Avoided grid generation** (updated) is now credited in **both** screens: once a subtree goes
-  off-grid the mini-grid no longer generates its energy, so the PV of that generation (same LCOE and
-  basis as the grid architectures' `generation_npc`) is a genuine saving. It enters *only* the
-  selection gate, so no total is double-counted; it makes the gate the true total-NPC break-even.
-- **LV screen (Case B)** additionally *includes* the loss-PV term (branch losses from the full PF).
+- **Avoided grid generation** is credited in **both** screens: once a subtree goes off-grid the
+  mini-grid no longer generates its energy, so that yearly generation cost (same LCOE and basis as the
+  grid architectures' `generation_annual_cost`) is a genuine saving. It enters *only* the selection
+  gate, so no total is double-counted; it makes the gate the true total-cost break-even.
+- **LV screen (Case B)** additionally *includes* the annual cost of the branch losses (from the full PF).
 - **MV/LV screen (Case D)** still *omits* losses **and** any transformer / MV-drop credit — those are
   recovered only implicitly when a zone is fully evacuated and simply not rebuilt (conservative).
 
 **Selection** (`_select_standalone_clusters`, greedy, laminar-safe): compute `avoided` for every
 candidate, sort **descending**, and take a candidate iff it is eligible **and**
-$\text{NPC}_{\text{SA}} < \text{avoided}$; mark its customers *claimed* so any overlapping (nested,
+$C^{\text{SHS}} < \text{avoided}$; mark its customers *claimed* so any overlapping (nested,
 finer) subtree is skipped. This guarantees no double-counting but is a **greedy heuristic**, not a
 global optimum. After selection, the grid is **rebuilt and resized** on the remaining customers
 (Case B / D), which re-validates feasibility.
@@ -375,32 +390,31 @@ global optimum. After selection, the grid is **rebuilt and resized** on the rema
 | Assumption | Consequence |
 |---|---|
 | Candidate unit = **terminal subtree** | Decisions are per **leaf branch**, never per customer and never the whole zone. Nested laminar family. |
-| Decision is **purely economic** | Engineering "remoteness" thresholds are diagnostics only; the gate is $\text{NPC}_{\text{SA}}<\text{avoided}$. |
+| Decision is **purely economic** | Engineering "remoteness" thresholds are diagnostics only; the gate is $C^{\text{SHS}}<\text{avoided}$ (both per typical year). |
 | **Marginal** avoided cost on the **pre-removal** network | Branch losses/voltages come from the *original* solved PF; the ordering doesn't re-solve after each cut. |
 | Case D **omits** losses + transformer/MV credit | Under-credits SHS in the MV/LV screen ⇒ conservative (fewer SHS chosen). |
-| Avoided cost **credits avoided grid *generation*** (updated) | Both screens now credit the PV of grid generation LCOE the departing customers no longer draw — the largest previously-missing term. This makes the gate the true break-even and selects more SHS; a residual marginal-vs-joint gap in the *topology* terms remains (see §3.6 Q2). |
-| SHS = **catalogue package**, not a dispatch model | No solar resource, battery autonomy, or reliability modelling; NPC via capex+O&M+replacement−salvage. |
-| Grid generation priced at **flat 0.25 MU/kWh LCOE** | This term **dominates** total NPC and drives the grid-vs-SHS balance; high sensitivity. |
+| Avoided cost **credits avoided grid *generation*** | Both screens credit the yearly grid generation (LCOE) the departing customers no longer draw — the largest term. This makes the gate the true break-even; a residual marginal-vs-joint gap in the *topology* terms remains (see §3.6 Q2). |
+| SHS = **catalogue package**, not a dispatch model | No solar resource, battery autonomy, or reliability modelling; annual cost = capex·CRF(r, package life) + O&M. |
+| Grid generation priced at **flat 0.25 MU/kWh LCOE** | This term **dominates** the total annual cost and drives the grid-vs-SHS balance; high sensitivity. |
 | **All-or-nothing** eligibility per subtree | One must-connect / ineligible customer vetoes an otherwise-attractive branch. |
 
 ### 3.6 Open questions for the supervisor (Engine 3)
 
 1. **Conservative biases against SHS. (partly addressed)** Avoided grid **generation** LCOE — the
-   largest missing term, since generation dominates NPC — is now credited in **both** screens. What
+   largest missing term, since generation dominates the total cost — is now credited in **both** screens. What
    remains: Case D still omits avoided grid **losses** and any transformer / MV-drop credit, both of
    which would further favour SHS.
 2. **Marginal vs. simultaneous. (newly material)** Selection uses avoided costs on the *pre-removal*
    network and a greedy coarsest-first order. With the (exact) generation credit now included, the
-   gate is theoretically the true break-even, yet on the example dataset crediting generation raised
-   the *realized* Case-B NPC ~1.5% (SHS count 14 → 26): the greedy screen over-credits the
+   gate is theoretically the true break-even, yet the greedy screen can over-credit the
    **topology** terms (branch/pole/loss savings are marginal estimates, but the rebuild re-routes and
-   saves less). A re-solve-after-each-cut (commit a cut only if realized NPC drops) or an ILP over
+   saves less). A re-solve-after-each-cut (commit a cut only if the realized cost drops) or an ILP over
    the laminar family would close this gap — the recommended next step now that generation is in.
-3. **Reliability parity.** We compare grid NPC to an SHS *package* NPC with no autonomy/reliability
+3. **Reliability parity.** We compare the grid's annual cost to an SHS *package* annual cost with no autonomy/reliability
    term. Is that a fair like-for-like, or do we need an unserved-energy / autonomy-days penalty so a
    grid connection and an SHS deliver comparable service quality before we compare cost?
 4. **Generation LCOE sensitivity.** A single flat LCOE (0.25) sets the grid-vs-SHS tipping point and
-   dominates NPC. Should this be a resource-/technology-based dispatch cost, and how should we report
+   dominates the total cost. Should this be a resource-/technology-based dispatch cost, and how should we report
    the sensitivity band?
 5. **Granularity of the decision.** Leaf-branch (subtree) granularity is coarser than per-customer
    but finer than per-zone. Is the subtree the right electrical/economic unit, or should single
@@ -413,9 +427,9 @@ global optimum. After selection, the grid is **rebuilt and resized** on the rema
 | | **Engine 1 — LV** | **Engine 2 — MV/transformer** | **Engine 3 — SHS screen** |
 |---|---|---|---|
 | **Unit built** | Poles, drops, radial LV MST | Zones, transformers, MV MST | Terminal subtrees (leaf branches) |
-| **Driving objective** | Min (penalised) **length** | Min LV radius + kVA cap | **Economic**: NPC_SA < avoided |
+| **Driving objective** | Min (penalised) **length** | Min LV radius + kVA cap | **Economic**: SHS annual cost < avoided |
 | **Electrical role** | Reconductoring repairs $\Delta V$/loading | 11 kV evacuation to derated transformers | Carve off branches cheaper off-grid |
-| **Key simplification** | Geometry≠electrics; drops impedance-free; balanced 3-φ | Explicit step-up (slack 1.0 pu on LV); `k` by criterion (voltage/distance cap, kVA-capped); centroid siting | Marginal/greedy; omits loss & generation credit (D) |
+| **Key simplification** | Geometry≠electrics; drops impedance-free; balanced 3-φ | Explicit step-up (slack 1.0 pu on LV); shared MV/LV voltage budget; `k` by criterion (voltage/distance cap, kVA-capped); centroid siting | Marginal/greedy; omits loss & transformer credit (D) |
 | **Biggest open question** | Length-MST as a loss/voltage proxy | Sending voltage/OLTC; *jointly* MV-length-optimal zoning | Conservative biases against SHS; marginal≠joint |
 
 **Closing speech line:** *"Each engine is a fast, deterministic geometric heuristic with a thin
@@ -423,5 +437,5 @@ electrical validation layer bolted on afterwards. That makes the whole compariso
 four architectures and many settlements — but it means every 'electrical' result is really a
 *geometry that survived a power-flow check*, not a geometry chosen to optimise the electrics. The
 questions I most want your view on are exactly the seams where that shortcut might bite: the
-length-vs-loss topology, the missing step-up transformer and the 1.04 pu slack, and the conservative
-avoided-cost that may be under-selecting the hybrid solar pockets."*
+length-vs-loss topology, the sending voltage and the missing tap changers, and the avoided-cost
+screen that decides how many hybrid solar pockets are carved out."*

@@ -45,18 +45,19 @@ The generator is seeded (`SEED = 20260701`) and reproducible.
 
 ## Result (matched-demand comparison)
 
-Running the MVP workflow on both datasets (`scripts/compare_case_studies.py`):
+Running the MVP workflow on both datasets (`scripts/compare_case_studies.py`, typical-year model,
+page-default topology parameters):
 
-| Metric                | Mafa (dispersed) | NGA-dense (compact) |
-|-----------------------|------------------|---------------------|
-| Recommended case      | D (MV/LV + SHS)  | C (MV/LV)           |
-| NPC total             | 461 k            | **273 k** (−41 %)   |
-| NPC / customer        | 1,920            | **1,137**           |
-| Transformer zones     | 7                | **3**               |
-| SHS units             | 16 (6.7 %)       | **0**               |
-| Grid coverage         | 93.3 %           | **100 %**           |
-| MV backbone length    | 2,932 m          | **111 m**           |
-| LV network length     | 6,062 m          | 1,558 m             |
+| Metric                       | Mafa (dispersed) | NGA-dense (compact) |
+|------------------------------|------------------|---------------------|
+| Recommended case             | D (MV/LV + SHS)  | B (LV + SHS)        |
+| Annual cost (typical year)   | 163 k/yr         | **105 k/yr** (−35 %) |
+| Annual cost / customer       | 680              | **439**             |
+| Transformer zones            | 3                | **0**               |
+| SHS units                    | 109 (45.4 %)     | 165 (68.8 %)        |
+| Grid coverage                | 54.6 %           | 31.2 %              |
+| MV backbone length           | 1,233 m          | **0 m**             |
+| LV network length            | 4,906 m          | 465 m               |
 
 See [`docs/CASE_STUDY_COMPARISON.md`](../../docs/CASE_STUDY_COMPARISON.md) for the full
 preliminary analysis.

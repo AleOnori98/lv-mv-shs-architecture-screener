@@ -36,9 +36,8 @@ TYPE_MAP = {
     "community": "public_service",
     "mosque": "mosque",
 }
-# Per-type realistic SSA power factor / annual growth / grid-priority (can_be_standalone=False).
+# Per-type realistic SSA power factor / grid-priority (can_be_standalone=False).
 PF = {"household": 0.95, "shop": 0.92, "productive": 0.85, "water_pump": 0.80}
-GROWTH = {"household": 0.06, "shop": 0.06, "productive": 0.08, "water_pump": 0.07}
 GRID_PRIORITY = {"productive", "school", "clinic", "hospital", "water_pump", "public_service"}
 
 
@@ -50,10 +49,9 @@ def main() -> None:
     df["longitude"] = xl["longitude"].astype(float)
     ctype = xl["customer_type"].astype(str).str.lower().map(lambda t: TYPE_MAP.get(t, "other"))
     df["customer_type"] = ctype
-    df["peak_kw_now"] = xl["peak_kw"].astype(float)
-    df["annual_kwh_now"] = xl["annual_demand_kwh"].astype(float)
+    df["peak_kw"] = xl["peak_kw"].astype(float)
+    df["annual_kwh"] = xl["annual_demand_kwh"].astype(float)
     df["power_factor"] = ctype.map(lambda t: PF.get(t, 0.90))
-    df["growth_rate"] = ctype.map(lambda t: GROWTH.get(t, 0.04))
     df["demand_tier"] = pd.to_numeric(xl["demand_tier"], errors="coerce").fillna(2).astype(int)
     df["priority_weight"] = pd.to_numeric(xl.get("priority_score"), errors="coerce").fillna(1.0)
     df["must_connect_flag"] = xl["must_connect_flag"].astype(bool)
@@ -107,13 +105,13 @@ def _write_catalogues(out: Path) -> None:
     ]).to_csv(out / "transformers.csv", index=False)
 
     pd.DataFrame([
-        {"package_id": "SHS_T1", "service_tier": 1, "max_peak_kw": 0.20, "annual_kwh": 300, "capex": 300, "lifetime_years": 8, "annual_om_fraction": 0.05, "replacement_fraction": 0.6},
-        {"package_id": "SHS_T2", "service_tier": 2, "max_peak_kw": 0.45, "annual_kwh": 800, "capex": 650, "lifetime_years": 8, "annual_om_fraction": 0.05, "replacement_fraction": 0.6},
-        {"package_id": "SHS_T3", "service_tier": 3, "max_peak_kw": 1.00, "annual_kwh": 2000, "capex": 1500, "lifetime_years": 10, "annual_om_fraction": 0.045, "replacement_fraction": 0.6},
+        {"package_id": "SHS_T1", "service_tier": 1, "max_peak_kw": 0.20, "annual_kwh": 300, "capex": 300, "lifetime_years": 8, "annual_om_fraction": 0.05},
+        {"package_id": "SHS_T2", "service_tier": 2, "max_peak_kw": 0.45, "annual_kwh": 800, "capex": 650, "lifetime_years": 8, "annual_om_fraction": 0.05},
+        {"package_id": "SHS_T3", "service_tier": 3, "max_peak_kw": 1.00, "annual_kwh": 2000, "capex": 1500, "lifetime_years": 10, "annual_om_fraction": 0.045},
     ]).to_csv(out / "standalone_packages.csv", index=False)
 
     cost = {
-        "discount_rate": 0.10, "planning_horizon_years": 15,
+        "discount_rate": 0.10, "grid_asset_lifetime_years": 25,
         "lv_connection_cost_per_customer": 120.0, "metering_protection_cost_per_customer": 60.0,
         "pole_cost": 140.0, "civil_logistics_multiplier": 1.3, "loss_value_per_kwh": 0.25, "loss_load_factor": 0.35,
         "voltage_min_pu": 0.90, "voltage_max_pu": 1.05, "max_line_loading_percent": 100.0, "max_transformer_loading_percent": 100.0,
