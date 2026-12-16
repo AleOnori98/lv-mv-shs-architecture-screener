@@ -78,7 +78,7 @@ pages/1_MVP_Topology_Planning.py   Full workflow UI
 core/
   io/        input schemas, loaders, example dataset
   topology/  LV topology wrapper, graph utils, terminal-subtree + branch detection, MV/LV zones
-  electrical/ pandapower builder, conductor sizing, validation
+  electrical/ pandapower builder, conductor sizing, validation, IEEE benchmark feeder check
   economics/ cost model, stand-alone, annualisation (CRF)
   workflow/  mvp_runner (orchestrator), result models, exports
   viz/       folium maps, charts (annual cost + SHS screening), table styling
@@ -141,6 +141,16 @@ Run the tests:
 python -m pytest tests/ -q
 ```
 
+Validate the network model against the **IEEE PES European LV Test Feeder** (906 buses, 55 single-phase
+loads), as described in [`docs/MODEL_REFERENCE.md`](docs/MODEL_REFERENCE.md) §13:
+
+```bash
+python scripts/validate_ieee_european_lv.py
+```
+
+The screener reproduces the benchmark network to within 10⁻⁵ pu. Its balanced three-phase model
+underestimates the worst-phase voltage drop of the real, unbalanced feeder (about 2.6× at peak).
+
 ---
 
 ## Input files
@@ -185,7 +195,8 @@ customer decision with the driving metric.
 
 ## Assumptions & limitations
 
-- Balanced three-phase approximation only; no unbalanced/phase allocation.
+- Balanced three-phase approximation only; no unbalanced/phase allocation. On the IEEE European LV
+  Test Feeder this underestimates the worst-phase voltage drop by about 2.6× at peak (single-phase loads).
 - Single fixed source/injection point.
 - Topology via road-pole + MST heuristic (Euclidean distances; roads seed pole locations).
 - Stand-alone decisions are leaf-branch-level (a whole terminal subtree is kept or cut), not exact
