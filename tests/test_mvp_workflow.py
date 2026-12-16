@@ -20,8 +20,8 @@ def test_full_lv_topology_has_all_customers_connected(mvp, inputs):
 def test_four_candidates_present(mvp):
     assert set(mvp.cases) == {"A_full_LV", "B_LV_plus_standalone", "C_MVLV", "D_MVLV_plus_standalone"}
     for case in mvp.cases.values():
-        assert case.outcome_horizon is not None
-        assert case.outcome_horizon.converged
+        assert case.outcome_design is not None
+        assert case.outcome_design.converged
 
 
 def test_mvlv_uses_explicit_mv_tree(mvp, inputs):
@@ -68,31 +68,55 @@ def test_every_candidate_has_a_coincident_stress_outcome(mvp):
         assert col in mvp.comparison_table.columns
 
 
-def test_generation_npc_is_a_positive_component_for_grid_candidates(mvp):
+def test_generation_is_a_positive_annual_component_for_grid_candidates(mvp):
     cbt = mvp.cost_breakdown_table.set_index("candidate_id")
-    assert "generation_npc" in cbt.columns
-    # Full LV serves everyone on the grid, so its generation NPC must be strictly positive.
-    assert cbt.loc["A_full_LV", "generation_npc"] > 0
+    assert "generation_annual_cost" in cbt.columns
+    # Full LV serves everyone on the grid, so its generation cost must be strictly positive.
+    assert cbt.loc["A_full_LV", "generation_annual_cost"] > 0
 
 
-def test_tier_service_table_covers_every_customer_per_candidate(mvp, inputs):
-    tst = mvp.tier_service_table
-    n = len(inputs["customers"])
-    for cid in mvp.cases:
-        sub = tst[tst["candidate_id"] == cid]
-        assert len(sub) == n
-    # Stand-alone customers carry a package service-tier ceiling; grid customers do not.
-    sa = tst[tst["status"] == "standalone"]
-    if not sa.empty:
-        assert sa["service_ceiling_tier"].notna().all()
+def test_cost_table_annualises_grid_capex_consistently(mvp):
+    cbt = mvp.cost_breakdown_table.set_index("candidate_id")
+    for cid, row in cbt.iterrows():
+        annual_grid = sum(row[f"{p}_annual"] for p in ("lv_line", "mv_line", "pole", "transformer", "connection_metering"))
+        assert abs(annual_grid - row["grid_capex"] * row["grid_crf"]) <= 5  # rounding of 5 parts
+        parts = annual_grid + row["standalone_annual_cost"] + row["loss_annual_cost"] + row["generation_annual_cost"]
+        assert abs(parts - row["total_annual_cost"]) <= 9
 
 
-def test_candidate_comparison_selects_feasible_lowest_npc(mvp):
+def test_no_growth_or_horizon_left_in_results(mvp):
+    cols = " ".join(list(mvp.comparison_table.columns) + list(mvp.cost_breakdown_table.columns)
+                    + list(mvp.customer_strategy_table.columns))
+    for word in ("horizon", "growth", "npc", "_now"):
+        assert word not in cols
+    assert "planning_horizon_years" not in mvp.inputs["params"]
+
+
+def test_candidate_comparison_selects_feasible_lowest_annual_cost(mvp):
     comp = mvp.comparison_table
     feasible = comp[comp["feasible"]]
     assert not feasible.empty
-    best = feasible.sort_values("npc_total").iloc[0]["candidate_id"]
+    best = feasible.sort_values("annual_cost_total").iloc[0]["candidate_id"]
     assert mvp.recommended == best
+    assert mvp.any_feasible
+
+
+def test_mvlv_zones_sized_for_the_voltage_their_transformer_delivers(mvp):
+    """C2: the LV allowance left after the step-up + MV + zone transformer drop is what each zone uses.
+
+    Every MV/LV candidate records the delivered secondary voltage per zone; the zone's LV design
+    either was sized at that voltage, or already passed the integrated power flow without re-sizing.
+    """
+    for cid in ("C_MVLV", "D_MVLV_plus_standalone"):
+        case = mvp.cases[cid]
+        secondary = case.extra["zone_secondary_vm"]
+        sized_at = case.extra["zone_sized_at_vm"]
+        assert set(secondary) == {z["zone_id"] for z in case.plan.zones}
+        assert all(v < 1.0 for v in secondary.values())  # a real upstream drop exists
+        if case.feasible:
+            assert case.outcome_design.min_vm_pu >= 0.90 - 1e-9
+        else:
+            assert all(abs(secondary[z] - sized_at[z]) <= 0.002 for z in secondary)
 
 
 def test_decision_log_and_strategy_complete(mvp, inputs):

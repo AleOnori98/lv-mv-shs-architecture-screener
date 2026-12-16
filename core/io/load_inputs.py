@@ -107,8 +107,8 @@ def customers_to_engine_gdf(
 
     # Map MVP columns -> engine-expected columns.
     gdf_proj["consumer_type"] = gdf_proj["customer_type"].astype(str)
-    gdf_proj["peak_kw"] = gdf_proj["peak_kw_now"].astype(float)
-    gdf_proj["annual_demand_kwh"] = gdf_proj["annual_kwh_now"].astype(float)
+    gdf_proj["peak_kw"] = gdf_proj["peak_kw"].astype(float)
+    gdf_proj["annual_demand_kwh"] = gdf_proj["annual_kwh"].astype(float)
     # priority_score 1..5: must_connect -> 5, else derive from demand_tier (clamped).
     score = gdf_proj["demand_tier"].clip(lower=1, upper=5).astype(int)
     score = score.where(~gdf_proj["must_connect_flag"], 5)

@@ -70,8 +70,6 @@ INSTITUTIONS = [
 
 PF = {"household": 0.95, "shop": 0.90, "productive": 0.85, "public_service": 0.92,
       "school": 0.90, "hospital": 0.90, "mosque": 0.95}
-GROWTH = {"household": 0.04, "shop": 0.065, "productive": 0.075, "public_service": 0.035,
-          "school": 0.035, "hospital": 0.03, "mosque": 0.025}
 PRIORITY = {"hospital": 3.0, "school": 2.0, "public_service": 2.0, "mosque": 1.5,
             "productive": 1.5, "shop": 1.5, "household": 1.0}
 
@@ -141,10 +139,9 @@ def main() -> None:
         "latitude": np.round(ll.geometry.y.to_numpy(), 6),
         "longitude": np.round(ll.geometry.x.to_numpy(), 6),
         "customer_type": ctype,
-        "peak_kw_now": np.round(peak, 3),
-        "annual_kwh_now": np.round(kwh, 0),
+        "peak_kw": np.round(peak, 3),
+        "annual_kwh": np.round(kwh, 0),
         "power_factor": [PF.get(t, 0.90) for t in ctype],
-        "growth_rate": [GROWTH.get(t, 0.04) for t in ctype],
         "demand_tier": tier,
         "priority_weight": [PRIORITY.get(t, 1.0) for t in ctype],
         "must_connect_flag": must,
@@ -163,7 +160,7 @@ def main() -> None:
     d = g2.distance(g2.union_all().centroid)
     hull_km2 = g2.union_all().convex_hull.area / 1e6
     print(f"Wrote {n} customers to {OUT}")
-    print(f"  total peak = {df.peak_kw_now.sum():.1f} kW   annual = {df.annual_kwh_now.sum()/1000:.1f} MWh")
+    print(f"  total peak = {df.peak_kw.sum():.1f} kW   annual = {df.annual_kwh.sum()/1000:.1f} MWh")
     print(f"  spread from centroid: median={d.median():.0f} m  p90={d.quantile(.9):.0f} m  max={d.max():.0f} m")
     print(f"  convex-hull area={hull_km2:.3f} km2  density={n/hull_km2:.0f} cust/km2")
     print("  type mix:\n" + df.customer_type.value_counts().to_string())

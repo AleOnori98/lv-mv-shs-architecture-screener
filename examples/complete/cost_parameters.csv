@@ -1,6 +1,6 @@
 parameter,value
 discount_rate,0.1
-planning_horizon_years,15.0
+grid_asset_lifetime_years,25.0
 lv_connection_cost_per_customer,120.0
 metering_protection_cost_per_customer,60.0
 pole_cost,140.0

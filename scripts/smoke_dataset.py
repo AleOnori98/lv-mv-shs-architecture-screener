@@ -20,14 +20,12 @@ cp = inp["cost_parameters"]
 eng = {
     "max_user_connection_radius_m": 40, "max_users_per_pole": 12, "max_pole_span_m": 45,
     "road_pole_spacing_m": 35,
-    "planning_horizon_years": int(cp.get("planning_horizon_years", 15)),
     "discount_rate": float(cp.get("discount_rate", 0.10)),
+    "grid_asset_lifetime_years": float(cp.get("grid_asset_lifetime_years", 25)),
     "voltage_min_pu": float(cp.get("voltage_min_pu", 0.90)),
     "voltage_max_pu": float(cp.get("voltage_max_pu", 1.05)),
     "max_line_loading_percent": float(cp.get("max_line_loading_percent", 100)),
     "max_transformer_loading_percent": float(cp.get("max_transformer_loading_percent", 100)),
-    "dmax_lv_service_zone_m": float(cp.get("dmax_lv_service_zone_m", 700)),
-    "lmax_lv_path_m": float(cp.get("lmax_lv_path_m", 850)),
 }
 print(f"DATASET: {dataset}  ({len(inp['customers'])} customers)")
 t0 = time.time()
@@ -36,9 +34,9 @@ res = run_simplified_mvp(
     inp["transformers"], inp["standalone_packages"], inp["cost_parameters"], eng,
     progress=lambda m: print(f"  [{time.time()-t0:5.1f}s] {m}"),
 )
-print(f"TOTAL {time.time()-t0:.1f}s | RECOMMENDED {res.recommended}")
-cols = ["candidate_id", "feasible", "npc_total", "n_grid_customers", "n_standalone_customers",
-        "n_transformers", "must_connect_violations", "service_tier_violations", "min_voltage_horizon"]
+print(f"TOTAL {time.time()-t0:.1f}s | {'RECOMMENDED' if res.any_feasible else 'LEAST-INFEASIBLE'} {res.recommended}")
+cols = ["candidate_id", "feasible", "annual_cost_total", "n_grid_customers", "n_standalone_customers",
+        "n_transformers", "must_connect_violations", "service_tier_violations", "min_voltage"]
 print(res.comparison_table[cols].to_string())
 print("strategy:\n", res.customer_strategy_table["recommended_status"].value_counts().to_string())
 for case_id in ("C_MVLV", "D_MVLV_plus_standalone"):
@@ -48,7 +46,7 @@ for case_id in ("C_MVLV", "D_MVLV_plus_standalone"):
         print(f"{case_id} zones: {len(zs)}  transformers chosen:",
               {z["transformer_spec"]["transformer_id"]: z["s_zone_kva"] for z in zs})
 for k, r in res.cases.items():
-    o = r.outcome_horizon
+    o = r.outcome_design
     if o:
         print(f"{k}: conv={o.converged} feas={o.feasible} minV={o.min_vm_pu:.3f} maxV={o.max_vm_pu:.3f} "
               f"maxLine={o.max_line_loading_percent:.0f}% maxTrafo={o.max_trafo_loading_percent:.0f}% | {o.active_bottleneck}")

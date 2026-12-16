@@ -46,17 +46,6 @@ TYPE_DEMAND = {
 }
 PF = {"household": 0.95, "shop": 0.90, "productive": 0.85, "public_service": 0.92,
       "school": 0.90, "hospital": 0.90, "mosque": 0.95}
-GROWTH = {
-    # Category-level annual demand growth. Households are moderate; shops and productive
-    # loads grow faster after electrification; public/institutional demand is steadier.
-    "household": 0.04,
-    "shop": 0.065,
-    "productive": 0.075,
-    "public_service": 0.035,
-    "school": 0.035,
-    "hospital": 0.03,
-    "mosque": 0.025,
-}
 PRIORITY = {"hospital": 3.0, "school": 2.0, "public_service": 2.0, "mosque": 1.5,
             "productive": 1.5, "shop": 1.5, "household": 1.0}
 # Institutional / community loads that must be grid-connected (never stand-alone).
@@ -98,10 +87,9 @@ def main() -> None:
         "latitude": xl["latitude"].astype(float),
         "longitude": xl["longitude"].astype(float),
         "customer_type": ctype,
-        "peak_kw_now": np.round(peaks, 3),
-        "annual_kwh_now": np.round(kwh, 0),
+        "peak_kw": np.round(peaks, 3),
+        "annual_kwh": np.round(kwh, 0),
         "power_factor": ctype.map(lambda t: PF.get(t, 0.90)),
-        "growth_rate": ctype.map(lambda t: GROWTH.get(t, 0.04)),
         "demand_tier": tier,
         "priority_weight": ctype.map(lambda t: PRIORITY.get(t, 1.0)),
         "must_connect_flag": raw.isin(MUST_CONNECT_RAW),
@@ -116,8 +104,8 @@ def main() -> None:
     dist = gproj.geometry.distance(centroid)
     print(f"customers={len(df)}  utm={utm.to_epsg()}  spread: median={dist.median():.0f} m  "
           f"p90={dist.quantile(.9):.0f} m  max={dist.max():.0f} m")
-    print(f"non-coincident peak={df['peak_kw_now'].sum():.0f} kW  (hospital share="
-          f"{df.loc[df['customer_type']=='hospital','peak_kw_now'].sum():.0f} kW)")
+    print(f"non-coincident peak={df['peak_kw'].sum():.0f} kW  (hospital share="
+          f"{df.loc[df['customer_type']=='hospital','peak_kw'].sum():.0f} kW)")
 
     # Source: customer centroid snapped to the nearest road, LV 0.4 kV / MV 11 kV.
     roads = gpd.read_file(SRC / "Roads_Mafa_edited.gpkg").to_crs(utm)
@@ -163,16 +151,16 @@ def _write_catalogues(out: Path) -> None:
     ]).to_csv(out / "transformers.csv", index=False)
 
     pd.DataFrame([
-        {"package_id": "SHS_T1", "service_tier": 1, "max_peak_kw": 0.20, "annual_kwh": 300, "capex": 240, "lifetime_years": 8, "annual_om_fraction": 0.045, "replacement_fraction": 0.55},
-        {"package_id": "SHS_T2", "service_tier": 2, "max_peak_kw": 0.45, "annual_kwh": 800, "capex": 520, "lifetime_years": 8, "annual_om_fraction": 0.045, "replacement_fraction": 0.55},
-        {"package_id": "SHS_T3", "service_tier": 3, "max_peak_kw": 1.10, "annual_kwh": 2200, "capex": 950, "lifetime_years": 10, "annual_om_fraction": 0.035, "replacement_fraction": 0.50},
-        {"package_id": "SHS_T4", "service_tier": 4, "max_peak_kw": 2.20, "annual_kwh": 4000, "capex": 2100, "lifetime_years": 10, "annual_om_fraction": 0.035, "replacement_fraction": 0.50},
+        {"package_id": "SHS_T1", "service_tier": 1, "max_peak_kw": 0.20, "annual_kwh": 300, "capex": 240, "lifetime_years": 8, "annual_om_fraction": 0.045},
+        {"package_id": "SHS_T2", "service_tier": 2, "max_peak_kw": 0.45, "annual_kwh": 800, "capex": 520, "lifetime_years": 8, "annual_om_fraction": 0.045},
+        {"package_id": "SHS_T3", "service_tier": 3, "max_peak_kw": 1.10, "annual_kwh": 2200, "capex": 950, "lifetime_years": 10, "annual_om_fraction": 0.035},
+        {"package_id": "SHS_T4", "service_tier": 4, "max_peak_kw": 2.20, "annual_kwh": 4000, "capex": 2100, "lifetime_years": 10, "annual_om_fraction": 0.035},
     ]).to_csv(out / "standalone_packages.csv", index=False)
 
     # Larger zone radius + customer cap than the default so the settlement resolves into a few
     # big transformer zones (matching the bigger transformer catalogue).
     cost = {
-        "discount_rate": 0.10, "planning_horizon_years": 15,
+        "discount_rate": 0.10, "grid_asset_lifetime_years": 25,
         "lv_connection_cost_per_customer": 120.0, "metering_protection_cost_per_customer": 60.0,
         "pole_cost": 140.0, "civil_logistics_multiplier": 1.3, "loss_value_per_kwh": 0.25, "loss_load_factor": 0.35,
         "voltage_min_pu": 0.90, "voltage_max_pu": 1.05, "max_line_loading_percent": 100.0, "max_transformer_loading_percent": 100.0,

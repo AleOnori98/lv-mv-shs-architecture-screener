@@ -29,6 +29,11 @@ CUSTOMER_TYPES = (
 # Customer types that must NOT default to standalone-eligible (Section 4.1 / 5).
 GRID_PRIORITY_TYPES = ("clinic", "hospital", "school", "productive", "water_pump")
 
+# Typical-year column names -> legacy names still accepted on input.
+LEGACY_COLUMN_ALIASES = {"peak_kw": "peak_kw_now", "annual_kwh": "annual_kwh_now"}
+# Columns of the former multi-year (demand-growth) model, dropped on load.
+IGNORED_CUSTOMER_COLUMNS = ("growth_rate", "future_connection_candidate")
+
 
 def _as_bool(series: pd.Series, default: bool) -> pd.Series:
     truthy = {"true", "t", "yes", "y", "1", "si"}
@@ -71,19 +76,23 @@ def normalize_customers(df: pd.DataFrame) -> pd.DataFrame:
 
     out["customer_type"] = out["customer_type"].fillna("other").astype(str).str.strip().str.lower()
 
-    # Numeric loads / parameters with defaults.
-    out["peak_kw_now"] = pd.to_numeric(out.get("peak_kw_now"), errors="coerce").fillna(0.3)
-    out["annual_kwh_now"] = pd.to_numeric(out.get("annual_kwh_now"), errors="coerce")
-    out["annual_kwh_now"] = out["annual_kwh_now"].fillna(out["peak_kw_now"] * 8760.0 * 0.2)
+    # Typical-year design: one representative peak and one annual energy per customer.
+    # No demand growth / future evolution is modelled. Legacy column names
+    # (``peak_kw_now``, ``annual_kwh_now``) are accepted as aliases; ``growth_rate`` is ignored.
+    for new_col, legacy in LEGACY_COLUMN_ALIASES.items():
+        if new_col not in out.columns and legacy in out.columns:
+            out = out.rename(columns={legacy: new_col})
+    out = out.drop(columns=[c for c in IGNORED_CUSTOMER_COLUMNS if c in out.columns])
+    out["peak_kw"] = pd.to_numeric(out.get("peak_kw"), errors="coerce").fillna(0.3)
+    out["annual_kwh"] = pd.to_numeric(out.get("annual_kwh"), errors="coerce")
+    out["annual_kwh"] = out["annual_kwh"].fillna(out["peak_kw"] * 8760.0 * 0.2)
     out["power_factor"] = pd.to_numeric(out.get("power_factor"), errors="coerce").fillna(0.90).clip(0.5, 1.0)
-    out["growth_rate"] = pd.to_numeric(out.get("growth_rate"), errors="coerce").fillna(0.03)
     out["demand_tier"] = (
         pd.to_numeric(out.get("demand_tier"), errors="coerce").fillna(2).round().clip(lower=0).astype(int)
     )
     out["priority_weight"] = pd.to_numeric(out.get("priority_weight"), errors="coerce").fillna(1.0)
 
     out["must_connect_flag"] = _as_bool(out.get("must_connect_flag", pd.Series(index=out.index, dtype=object)), False)
-    out = out.drop(columns=["future_connection_candidate"], errors="ignore")
 
     # can_be_standalone defaults: True for normal households, False for grid-priority types.
     if "can_be_standalone_flag" in df.columns:
@@ -155,14 +164,19 @@ def normalize_standalone_packages(df: pd.DataFrame) -> pd.DataFrame:
     for col in ("max_peak_kw", "annual_kwh", "capex", "lifetime_years"):
         out[col] = pd.to_numeric(out[col], errors="coerce")
     out["annual_om_fraction"] = pd.to_numeric(out.get("annual_om_fraction", 0.03), errors="coerce").fillna(0.03)
-    out["replacement_fraction"] = pd.to_numeric(out.get("replacement_fraction", 0.8), errors="coerce").fillna(0.8)
+    # Each package is annualised over its own lifetime (full re-purchase at end of life), so the
+    # former partial ``replacement_fraction`` of the multi-year NPC model is no longer used.
+    out = out.drop(columns=["replacement_fraction"], errors="ignore")
     return out.reset_index(drop=True)
 
 
 # cost_parameters defaults (Section 4.8) — used to fill any missing keys.
 COST_PARAMETER_DEFAULTS: Dict[str, float] = {
+    # Typical-year design: every investment is turned into an equivalent annual cost with the
+    # capital recovery factor CRF(discount_rate, lifetime). No planning horizon / demand growth.
     "discount_rate": 0.08,
-    "planning_horizon_years": 15,
+    # Economic lifetime of the grid assets (lines, poles, transformers, connections) [years].
+    "grid_asset_lifetime_years": 25,
     "lv_connection_cost_per_customer": 100.0,
     "metering_protection_cost_per_customer": 50.0,
     "pole_cost": 120.0,
@@ -171,7 +185,7 @@ COST_PARAMETER_DEFAULTS: Dict[str, float] = {
     "loss_load_factor": 0.30,  # engineering default: snapshot->annual loss energy scaling
     # Levelised cost of the mini-grid generation (EUR/kWh). Applied to grid-served annual energy
     # so the grid architectures are compared fairly against stand-alone systems, whose own
-    # generation cost is already embedded in the SHS package NPC.
+    # generation cost is already embedded in the SHS package annual cost.
     "generation_lcoe_per_kwh": 0.25,
     # Diversity/coincidence factor for the DESIGN power flow: the fraction of the sum of individual
     # customer peaks that coincides at the network peak. The additional "coincident peak" stress

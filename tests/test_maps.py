@@ -40,9 +40,9 @@ def test_case_map_draws_unserved_customers_distinctly(monkeypatch):
         plan=None,
         topology=None,
         model=None,
-        model_now=None,
-        outcome_horizon=None,
-        outcome_now=None,
+        model_stress=None,
+        outcome_design=None,
+        outcome_stress=None,
     )
     source = {"latitude": 0.0, "longitude": 0.0}
 

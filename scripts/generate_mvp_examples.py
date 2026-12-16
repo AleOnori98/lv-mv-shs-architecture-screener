@@ -5,7 +5,7 @@ Produces a small but representative rural settlement:
   * 1 dense core cluster (grid-favourable)
   * 1 remote sparse household cluster (stand-alone candidate)
   * 1 remote institutional/productive cluster (MV/LV candidate, not stand-alone eligible)
-  * a few extra households near the core edge for demand-growth stress testing
+  * a few extra households near the core edge
 
 Run with the project env:
     python scripts/generate_mvp_examples.py
@@ -47,17 +47,16 @@ rows = []
 cid = 0
 
 
-def add(x, y, ctype, peak, akwh, tier, *, must_connect=False, can_sa=None, pf=0.90, growth=0.03):
+def add(x, y, ctype, peak, akwh, tier, *, must_connect=False, can_sa=None, pf=0.90):
     global cid
     rows.append(
         {
             "customer_id": f"C{cid:03d}",
             **dict(zip(("latitude", "longitude"), to_latlon(x, y))),
             "customer_type": ctype,
-            "peak_kw_now": peak,
-            "annual_kwh_now": akwh,
+            "peak_kw": peak,
+            "annual_kwh": akwh,
             "power_factor": pf,
-            "growth_rate": growth,
             "demand_tier": tier,
             "priority_weight": 1.0,
             "must_connect_flag": must_connect,
@@ -127,16 +126,16 @@ pd.DataFrame(
 # --- Stand-alone packages (Solar Home Systems / mini-PV) ---
 pd.DataFrame(
     [
-        {"package_id": "SHS_T1", "service_tier": 1, "max_peak_kw": 0.3, "annual_kwh": 550, "capex": 350, "lifetime_years": 8, "annual_om_fraction": 0.04, "replacement_fraction": 0.6},
-        {"package_id": "SHS_T2", "service_tier": 2, "max_peak_kw": 0.6, "annual_kwh": 1100, "capex": 700, "lifetime_years": 8, "annual_om_fraction": 0.04, "replacement_fraction": 0.6},
-        {"package_id": "SHS_T3", "service_tier": 3, "max_peak_kw": 1.5, "annual_kwh": 3500, "capex": 1800, "lifetime_years": 10, "annual_om_fraction": 0.035, "replacement_fraction": 0.6},
+        {"package_id": "SHS_T1", "service_tier": 1, "max_peak_kw": 0.3, "annual_kwh": 550, "capex": 350, "lifetime_years": 8, "annual_om_fraction": 0.04},
+        {"package_id": "SHS_T2", "service_tier": 2, "max_peak_kw": 0.6, "annual_kwh": 1100, "capex": 700, "lifetime_years": 8, "annual_om_fraction": 0.04},
+        {"package_id": "SHS_T3", "service_tier": 3, "max_peak_kw": 1.5, "annual_kwh": 3500, "capex": 1800, "lifetime_years": 10, "annual_om_fraction": 0.035},
     ]
 ).to_csv(OUT / "standalone_packages_example.csv", index=False)
 
 # --- Cost parameters (key/value layout) ---
 cost = {
     "discount_rate": 0.08,
-    "planning_horizon_years": 15,
+    "grid_asset_lifetime_years": 25,
     "lv_connection_cost_per_customer": 100.0,
     "metering_protection_cost_per_customer": 50.0,
     "pole_cost": 120.0,

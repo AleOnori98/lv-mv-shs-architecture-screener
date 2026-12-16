@@ -13,9 +13,8 @@ class CaseResult:
     architecture: str
     feasible: bool
     cost: Any                      # CostBreakdown
-    outcome_now: Any = None        # PFOutcome at current demand (diversified/design coincidence)
-    outcome_horizon: Any = None    # PFOutcome at horizon demand (diversified/design coincidence)
-    outcome_stress: Any = None     # PFOutcome at horizon demand, coincident peak (factor 1.0)
+    outcome_design: Any = None     # PFOutcome at the typical-year design peak (diversified coincidence)
+    outcome_stress: Any = None     # PFOutcome at the typical-year coincident peak (factor 1.0)
     n_grid_customers: int = 0
     n_standalone_customers: int = 0
     lv_length_m: float = 0.0
@@ -30,8 +29,7 @@ class CaseResult:
     # Artifacts for maps / exports / strategy table.
     topology: Any = None
     plan: Any = None
-    model_now: Any = None
-    model: Any = None
+    model: Any = None              # solved design-peak network
     model_stress: Any = None
     conductor_by_line: Dict[str, Any] = field(default_factory=dict)
     standalone_assignments: Dict[str, Dict[str, Any]] = field(default_factory=dict)
@@ -50,9 +48,9 @@ class MVPResult:
     decision_log: pd.DataFrame
     validation_summary: pd.DataFrame
     cost_breakdown_table: pd.DataFrame
-    tier_service_table: pd.DataFrame
     recommended: str
     recommendation_note: str
+    any_feasible: bool = True      # False => ``recommended`` is only the least-infeasible candidate
     clusters: List[Any] = field(default_factory=list)
     inputs: Dict[str, Any] = field(default_factory=dict)
     exports: Dict[str, Any] = field(default_factory=dict)

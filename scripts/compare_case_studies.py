@@ -2,8 +2,8 @@
 
 Outputs (under docs/):
   * docs/figures/geometry_compare.png       -- settlement geometry, same scale
-  * docs/figures/npc_breakdown.png          -- NPC by component, recommended case each
-  * docs/figures/architecture_kpis.png      -- zones / SHS / coverage / NPC-per-customer
+  * docs/figures/annual_cost_breakdown.png  -- typical-year cost by component, recommended case each
+  * docs/figures/architecture_kpis.png      -- zones / SHS / coverage / annual-cost-per-customer
   * docs/figures/case_metrics.json          -- machine-readable metrics for the writeup
 
 Run:  python scripts/compare_case_studies.py
@@ -39,29 +39,34 @@ TYPE_COLORS = {
     "mosque": "#54A24B", "productive": "#B279A2", "shop": "#EECA3B",
     "public_service": "#72B7B2",
 }
+# (cost component, label, colour, annualise-with-grid-CRF?) — all plotted per typical year.
 COMPONENTS = [
-    ("lv_line_cost", "LV lines", "#4C78A8"),
-    ("mv_line_cost", "MV lines", "#E45756"),
-    ("pole_cost", "Poles", "#9D755D"),
-    ("transformer_cost", "Transformers", "#F58518"),
-    ("connection_metering_cost", "Connection/metering", "#54A24B"),
-    ("standalone_npc", "Stand-alone (SHS)", "#B279A2"),
-    ("loss_pv_cost", "Losses (PV)", "#BAB0AC"),
+    ("lv_line_cost", "LV lines", "#4C78A8", True),
+    ("mv_line_cost", "MV lines", "#E45756", True),
+    ("pole_cost", "Poles", "#9D755D", True),
+    ("transformer_cost", "Transformers", "#F58518", True),
+    ("connection_metering_cost", "Connection/metering", "#54A24B", True),
+    ("standalone_annual_cost", "Stand-alone (SHS)", "#B279A2", False),
+    ("loss_annual_cost", "Losses", "#BAB0AC", False),
+    ("generation_annual_cost", "Generation (LCOE)", "#EECA3B", False),
 ]
+
+
+def _annual(cost, attr, annualise):
+    v = float(getattr(cost, attr)) * (cost.grid_crf if annualise else 1.0)
+    return None if v != v else round(v, 0)
 
 
 def eng_from_cp(cp):
     return {
         "max_user_connection_radius_m": 40, "max_users_per_pole": 12, "max_pole_span_m": 45,
         "road_pole_spacing_m": 35,
-        "planning_horizon_years": int(cp.get("planning_horizon_years", 15)),
         "discount_rate": float(cp.get("discount_rate", 0.10)),
+        "grid_asset_lifetime_years": float(cp.get("grid_asset_lifetime_years", 25)),
         "voltage_min_pu": float(cp.get("voltage_min_pu", 0.90)),
         "voltage_max_pu": float(cp.get("voltage_max_pu", 1.05)),
         "max_line_loading_percent": float(cp.get("max_line_loading_percent", 100)),
         "max_transformer_loading_percent": float(cp.get("max_transformer_loading_percent", 100)),
-        "dmax_lv_service_zone_m": float(cp.get("dmax_lv_service_zone_m", 700)),
-        "lmax_lv_path_m": float(cp.get("lmax_lv_path_m", 850)),
     }
 
 
@@ -73,8 +78,8 @@ def spatial_stats(customers: pd.DataFrame):
     hull_km2 = g.union_all().convex_hull.area / 1e6
     return {
         "n_customers": int(len(customers)),
-        "total_peak_kw": round(float(customers.peak_kw_now.sum()), 1),
-        "total_annual_mwh": round(float(customers.annual_kwh_now.sum()) / 1000, 1),
+        "total_peak_kw": round(float(customers.peak_kw.sum()), 1),
+        "total_annual_mwh": round(float(customers.annual_kwh.sum()) / 1000, 1),
         "spread_median_m": round(float(d.median()), 0),
         "spread_p90_m": round(float(d.quantile(0.9)), 0),
         "spread_max_m": round(float(d.max()), 0),
@@ -85,10 +90,10 @@ def spatial_stats(customers: pd.DataFrame):
 
 
 def case_metrics(res):
-    out = {"recommended": res.recommended, "cases": {}}
+    out = {"recommended": res.recommended, "any_feasible": bool(res.any_feasible), "cases": {}}
     total = None
     for cid, c in res.cases.items():
-        oh = c.outcome_horizon
+        oh = c.outcome_design
         cost = c.cost
         n_zones = len(c.plan.zones) if (c.plan is not None and getattr(c.plan, "zones", None)) else (
             c.n_transformers)
@@ -96,9 +101,9 @@ def case_metrics(res):
             total = c.n_grid_customers + c.n_standalone_customers
         out["cases"][cid] = {
             "feasible": bool(c.feasible),
-            "npc_total": round(float(cost.total_npc), 0),
+            "annual_cost_total": _annual(cost, "total_annual_cost", False),
             "grid_capex": round(float(cost.grid_capex), 0),
-            "components": {k: round(float(getattr(cost, k)), 0) for k, _, _ in COMPONENTS},
+            "components": {k: _annual(cost, k, ann) for k, _, _, ann in COMPONENTS},
             "n_grid": int(c.n_grid_customers),
             "n_standalone": int(c.n_standalone_customers),
             "n_transformers": int(c.n_transformers),
@@ -128,11 +133,11 @@ def run_all():
         rec = m["cases"][m["recommended"]]
         m["grid_coverage_pct"] = round(100 * rec["n_grid"] / m["total_customers"], 1)
         m["shs_coverage_pct"] = round(100 * rec["n_standalone"] / m["total_customers"], 1)
-        m["npc_per_customer"] = round(rec["npc_total"] / m["total_customers"], 0)
+        m["annual_cost_per_customer"] = round((rec["annual_cost_total"] or float("nan")) / m["total_customers"], 1)
         m["runtime_s"] = round(time.time() - t0, 1)
         metrics[key] = m
         print(f"[{key}] {m['runtime_s']}s  recommended={m['recommended']}  "
-              f"NPC={rec['npc_total']:.0f}  zones={rec['n_zones']}  SHS={rec['n_standalone']}  "
+              f"annual cost={rec['annual_cost_total']}  zones={rec['n_zones']}  SHS={rec['n_standalone']}  "
               f"cover={m['grid_coverage_pct']}%")
     (FIG / "case_metrics.json").write_text(json.dumps(metrics, indent=2))
     return metrics
@@ -155,7 +160,7 @@ def fig_geometry():
         sg = gpd.GeoSeries([gpd.points_from_xy([src["longitude"]], [src["latitude"]])[0]], crs=4326).to_crs(utm)
         ax.scatter(sg.x.iloc[0] - cx, sg.y.iloc[0] - cy, marker="*", s=280, c="black",
                    label="grid source", zorder=4)
-        ax.set_title(f"{DATASETS[key]}  —  {len(df)} customers, {df.peak_kw_now.sum():.0f} kW")
+        ax.set_title(f"{DATASETS[key]}  —  {len(df)} customers, {df.peak_kw.sum():.0f} kW")
         ax.set_aspect("equal"); ax.set_xlim(-650, 650); ax.set_ylim(-650, 650)
         ax.axhline(0, color="0.92", lw=0.5); ax.axvline(0, color="0.92", lw=0.5)
         ax.legend(loc="upper right", fontsize=7.5, framealpha=0.9)
@@ -164,35 +169,36 @@ def fig_geometry():
     plt.tight_layout(); plt.savefig(FIG / "geometry_compare.png", dpi=115); plt.close()
 
 
-def fig_npc_breakdown(metrics):
+def fig_annual_cost_breakdown(metrics):
     fig, ax = plt.subplots(figsize=(8, 5.5))
     keys = list(DATASETS)
     x = np.arange(len(keys))
     bottoms = np.zeros(len(keys))
-    for comp, label, color in COMPONENTS:
-        vals = np.array([metrics[k]["cases"][metrics[k]["recommended"]]["components"][comp] for k in keys])
+    for comp, label, color, _ann in COMPONENTS:
+        vals = np.array([metrics[k]["cases"][metrics[k]["recommended"]]["components"][comp] or 0.0 for k in keys])
         ax.bar(x, vals / 1000, bottom=bottoms / 1000, label=label, color=color, width=0.55)
         bottoms += vals
     for xi, k in zip(x, keys):
         rec = metrics[k]["cases"][metrics[k]["recommended"]]
-        ax.text(xi, rec["npc_total"] / 1000 + 4, f"{metrics[k]['recommended']}\n{rec['npc_total']/1000:.0f}k",
+        tot = rec["annual_cost_total"] or 0.0
+        ax.text(xi, tot / 1000 + 1, f"{metrics[k]['recommended']}\n{tot/1000:.0f}k/yr",
                 ha="center", va="bottom", fontsize=9, fontweight="bold")
     ax.set_xticks(x); ax.set_xticklabels([DATASETS[k] for k in keys])
-    ax.set_ylabel("NPC (thousand USD)")
-    ax.set_title("Least-cost architecture: NPC by component (recommended case)")
+    ax.set_ylabel("Annual cost (thousand USD / typical year)")
+    ax.set_title("Least-cost architecture: typical-year cost by component (recommended case)")
     ax.legend(fontsize=8, loc="upper left", bbox_to_anchor=(1.01, 1.0))
     ax.margins(y=0.15)
-    plt.tight_layout(); plt.savefig(FIG / "npc_breakdown.png", dpi=115); plt.close()
+    plt.tight_layout(); plt.savefig(FIG / "annual_cost_breakdown.png", dpi=115); plt.close()
 
 
 def fig_kpis(metrics):
     keys = list(DATASETS)
-    labels = ["Transformer\nzones", "SHS units", "Grid coverage\n(%)", "NPC per\ncustomer (USD)"]
+    labels = ["Transformer\nzones", "SHS units", "Grid coverage\n(%)", "Annual cost per\ncustomer (USD/yr)"]
     getters = [
         lambda m: m["cases"][m["recommended"]]["n_zones"],
         lambda m: m["cases"][m["recommended"]]["n_standalone"],
         lambda m: m["grid_coverage_pct"],
-        lambda m: m["npc_per_customer"],
+        lambda m: m["annual_cost_per_customer"],
     ]
     fig, axes = plt.subplots(1, 4, figsize=(15, 4))
     colors = ["#E45756", "#4C78A8"]
@@ -209,6 +215,6 @@ def fig_kpis(metrics):
 if __name__ == "__main__":
     metrics = run_all()
     fig_geometry()
-    fig_npc_breakdown(metrics)
+    fig_annual_cost_breakdown(metrics)
     fig_kpis(metrics)
     print("Wrote figures + metrics to", FIG)

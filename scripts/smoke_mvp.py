@@ -11,18 +11,18 @@ from core.workflow.mvp_runner import run_simplified_mvp
 inp = load_example_inputs()
 eng = {
     "max_user_connection_radius_m": 35, "max_users_per_pole": 16, "max_pole_span_m": 50,
-    "road_pole_spacing_m": 40, "planning_horizon_years": 15, "discount_rate": 0.08,
+    "road_pole_spacing_m": 40, "discount_rate": 0.08,
     "voltage_min_pu": 0.90, "voltage_max_pu": 1.05, "max_line_loading_percent": 100,
-    "max_transformer_loading_percent": 100, "dmax_lv_service_zone_m": 700, "lmax_lv_path_m": 850,
+    "max_transformer_loading_percent": 100,
 }
 res = run_simplified_mvp(
     inp["customers"], inp["roads"], inp["source"], inp["lv_conductors"], inp["mv_conductors"],
     inp["transformers"], inp["standalone_packages"], inp["cost_parameters"], eng,
     progress=lambda m: print("  ..", m),
 )
-print("RECOMMENDED:", res.recommended, "|", res.recommendation_note)
-cols = ["candidate_id", "feasible", "npc_total", "n_grid_customers", "n_standalone_customers",
-        "n_transformers", "min_voltage_horizon", "max_line_loading_horizon", "horizon_growth_feasible"]
+print("RECOMMENDED:" if res.any_feasible else "LEAST-INFEASIBLE:", res.recommended, "|", res.recommendation_note)
+cols = ["candidate_id", "feasible", "annual_cost_total", "n_grid_customers", "n_standalone_customers",
+        "n_transformers", "min_voltage", "max_line_loading", "converged"]
 print(res.comparison_table[cols].to_string())
 print("clusters:", [(c.cluster_id, c.n_customers, c.is_problematic, c.standalone_eligible_precheck, c.reasons) for c in res.clusters])
 print("strategy status counts:\n", res.customer_strategy_table["recommended_status"].value_counts().to_string())

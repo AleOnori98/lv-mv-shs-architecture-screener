@@ -1,7 +1,7 @@
 # LV/MV + Stand-alone Mini-Grid MVP
 
 A lightweight, interactive **Streamlit** tool that compares four rural electrification
-architectures for a settlement and recommends one by **least-feasible net present cost (NPC)**:
+architectures for a settlement and recommends one by **least-feasible typical-year cost**:
 
 - **A — Full LV**: every customer on one low-voltage network.
 - **B — LV + Stand-alone**: terminal **leaf branches** cheaper to serve off-grid become solar
@@ -13,7 +13,13 @@ architectures for a settlement and recommends one by **least-feasible net presen
   Case C's zones, then the remaining grid-served demand is re-partitioned into MV/LV zones.
 
 It reuses a road-pole + **MST** topology engine and validates every network with **pandapower**
-(balanced three-phase, present and horizon demand).
+(balanced three-phase).
+
+**Typical-year design.** Everything is designed and costed for **one representative year**: one peak
+and one annual energy per customer, no demand growth, no planning horizon. Investments are turned into
+an **equivalent annual cost** with the capital recovery factor, `CRF(r, n) = r(1+r)^n / ((1+r)^n − 1)` —
+like paying off a mortgage over the asset's lifetime — and added to the annual running costs
+(generation, losses, SHS O&M).
 
 > **This MVP is a sequential diagnostic workflow, not a full co-optimization model.**
 
@@ -38,7 +44,7 @@ CSV / GeoJSON ─▶ load_inputs ─▶ customers_to_engine_gdf
              └─▶ per-zone terminal-subtree screen ─▶ rebuild ─▶ Case D (MV/LV + Stand-alone)
         │
         ▼
-  cost_model + npc ─▶ mvp_runner compares ─▶ tables · maps · downloads
+  cost_model + annualization (CRF) ─▶ mvp_runner compares ─▶ tables · maps · downloads
 ```
 
 1. Generate a Full-LV topology connecting every customer.
@@ -48,15 +54,19 @@ CSV / GeoJSON ─▶ load_inputs ─▶ customers_to_engine_gdf
 3. Generate SHS candidates as **terminal subtrees** (leaf branches) of the LV tree — every maximal
    branch hanging off a fork. Engineering thresholds (distance, cost, voltage) are reported as
    diagnostics only; they no longer gate the decision.
-4. For each eligible branch, compute a **stand-alone NPC** (cheapest qualifying solar package) and
-   select it **iff** `SHS_NPC < avoided grid cost` (avoided LV branch, service-drop, pole, connection
-   and — for the LV screen — loss costs). Case D runs the same screen **per MV/LV zone**.
-5. Build the four candidate architectures and validate each at present and horizon demand, plus a
+4. For each eligible branch, compute the **stand-alone annual cost** (cheapest qualifying solar
+   package, `capex·CRF(r, package life) + O&M`) and select it **iff** `SHS annual cost < avoided annual
+   grid cost` (annualised branch lines, service drops, poles and connections, plus the avoided generation
+   and — for the LV screen — losses). Case D runs the same screen **per MV/LV zone**.
+5. Build the four candidate architectures and validate each at the **design peak**, plus a
    **coincident-peak stress** snapshot (every customer at their peak at once) reported for robustness.
-6. Compare by NPC — which now includes the **mini-grid generation cost** (a levelised LCOE on grid-served
-   energy, so grid and stand-alone are costed on the same footing) — and report a recommendation, a
-   per-customer strategy table, a decision log, a **tier-served / future-expansion** view, coincident-peak
-   stress indicators, and a **parallel-coordinates** trade-off plot of the feasible solutions.
+   In MV/LV cases the step-up, MV line and zone transformers already use part of the voltage allowance,
+   so each zone's LV network is **sized with the voltage actually delivered at its transformer secondary**.
+6. Compare by **annual cost** — annualised grid investment + **mini-grid generation** (a levelised LCOE on
+   grid-served energy) + losses + SHS — and report a recommendation, a per-customer strategy table, a
+   decision log, coincident-peak stress indicators, and a **parallel-coordinates** trade-off plot of the
+   feasible solutions. If **no** candidate is feasible, the least-infeasible one is reported as **not
+   buildable** — a network whose power flow diverged is never preferred over one that solves.
 
 ---
 
@@ -69,9 +79,9 @@ core/
   io/        input schemas, loaders, example dataset
   topology/  LV topology wrapper, graph utils, terminal-subtree + branch detection, MV/LV zones
   electrical/ pandapower builder, conductor sizing, validation
-  economics/ cost model, stand-alone, NPC
+  economics/ cost model, stand-alone, annualisation (CRF)
   workflow/  mvp_runner (orchestrator), result models, exports
-  viz/       folium maps, charts (NPC + SHS screening), table styling
+  viz/       folium maps, charts (annual cost + SHS screening), table styling
   distribution_{io,algos,service}.py   Reused road-pole + MST topology engine
 config/settings.py             Engine constants
 docs/                          MODEL_REFERENCE.md (equations) · WORKFLOW.md (walkthrough)
@@ -102,10 +112,14 @@ page's dataset selector.
 
 | Dataset | Size | What it shows |
 |---------|------|---------------|
-| **Synthetic demo** (`examples/mvp/`) | 60 customers, ~15 s | Dense core + remote leaf branches + institutional cluster → **B (LV + Stand-alone)** wins (≈13 customers moved off-grid) |
-| **NGA 1 compact village** (`examples/nga_1/`) | 128 customers, ~15 s | Real Nigerian customer coordinates + OSM roads, with aggregate village demand distributed across households. Compact layout — **A** and **B** are essentially tied; **B (LV + Stand-alone)** edges A by moving one remote customer off-grid |
-| **Mafa case study, NGA** (`examples/mafa case study/`) | 240 customers, ~1.5 min | Real field-survey coordinates + customer types + OSM roads. Flat LV is infeasible; **D (MV/LV + Stand-alone)** wins, moving ≈16 leaf-branch customers off-grid and serving the rest with transformer zones |
-| **Realistic SSA village** (`examples/complete/`) | 521 customers, ~2.5 min | Real coordinates, customer types and OSM roads. Flat LV collapses (infeasible); among feasible candidates **D (MV/LV + Stand-alone, ~15 transformer zones)** narrowly edges **C** |
+| **Synthetic demo** (`examples/mvp/`) | 60 customers, ~10 s | Dense core + remote leaf branches + institutional cluster → **B (LV + Stand-alone)** wins |
+| **NGA 1 compact village** (`examples/nga_1/`) | 128 customers, ~15 s | Real Nigerian customer coordinates + OSM roads, with aggregate village demand distributed across households. Compact layout — the flat-LV options are competitive |
+| **NGA dense** (`examples/nga_dense/`) | 240 customers, ~15 s | Compact layout with the Mafa demand mix → **B (LV + Stand-alone)** wins with a large SHS share |
+| **Mafa case study, NGA** (`examples/mafa case study/`) | 240 customers, ~1 min | Real field-survey coordinates + customer types + OSM roads. Flat LV diverges; **D (MV/LV + Stand-alone)** wins with a few transformer zones |
+| **Realistic SSA village** (`examples/complete/`) | 521 customers, ~2 min | Real coordinates, customer types and OSM roads. Flat LV collapses; **C** and **D** (≈6–7 transformer zones) are feasible and nearly tied |
+
+Recommendations depend on the topology parameters chosen in the page (pole spacing, span, users per
+pole) and on the illustrative cost data — treat them as indicative.
 
 Regenerate them deterministically:
 
@@ -115,8 +129,8 @@ python scripts/build_mafa_example.py           # Mafa village (from consumers_co
 python scripts/build_realistic_example.py      # realistic SSA village (from complete/users.xlsx + roads.gpkg)
 ```
 
-The larger villages are heavy because each candidate is validated at both present and horizon
-demand. The raw `examples/nga_{2,3}/` folders (real Nigerian villages, coordinates + roads only)
+The larger villages are heavier because the MV/LV cases search the transformer count with repeated
+power flows. The raw `examples/nga_{2,3}/` folders (real Nigerian villages, coordinates + roads only)
 are kept as GIS references for future use.
 
 Smoke-test any dataset end-to-end: `python scripts/smoke_dataset.py mafa` (or `mvp` / `complete`).
@@ -136,34 +150,36 @@ applied defaults are defined in [`core/io/input_schemas.py`](core/io/input_schem
 
 | File | Purpose |
 |------|---------|
-| `customers.csv` | `customer_id, latitude, longitude, customer_type, peak_kw_now, annual_kwh_now, power_factor, growth_rate, demand_tier, priority_weight, must_connect_flag, can_be_standalone_flag` |
+| `customers.csv` | `customer_id, latitude, longitude, customer_type, peak_kw, annual_kwh, power_factor, demand_tier, priority_weight, must_connect_flag, can_be_standalone_flag` — typical-year peak and energy (legacy `peak_kw_now` / `annual_kwh_now` are accepted; `growth_rate` is ignored) |
 | `source.csv` | single injection point + LV/MV voltages |
 | `lv_conductors.csv` / `mv_conductors.csv` | catalogue with `r/x_ohm_per_km, max_i_ka, cost_per_m, rank` (rank 1 = cheapest) |
 | `transformers.csv` | ratings + impedances + cost + `rank` |
-| `standalone_packages.csv` | solar packages by `service_tier`, peak, energy, capex, lifetime |
-| `cost_parameters.csv` / `.yaml` | discount rate, horizon, unit costs, **generation LCOE**, **coincidence factor**, thresholds, limits |
+| `standalone_packages.csv` | solar packages by `service_tier`, peak, energy, capex, lifetime, O&M fraction |
+| `cost_parameters.csv` / `.yaml` | discount rate, **grid asset lifetime**, unit costs, **generation LCOE**, **coincidence factor**, thresholds, limits |
 | `roads.geojson` / `.gpkg` | optional; seeds pole placement |
 
 ---
 
 ## Outputs
 
-In-app: recommended architecture and savings, a candidate comparison table, an **NPC-by-component
-bar chart** (feasible candidates, now including a **Generation (LCOE)** component), per-candidate
-detail (cost-share donut + breakdown metrics, **headroom bars** for voltage/loading at both the design
-and the **coincident peak**, violation banners), the **SHS screening** panel (per leaf-branch economics
-for B and D), a **coincident-peak stress** comparison, a **tier-served & future-expansion** panel (grid
-connections stay expandable, SHS capped at their package tier), a **parallel-coordinates** trade-off plot
-of the feasible solutions (total NPC · total tier capacity · coincident-peak min voltage), a
-customer-strategy table, a decision log, four candidate maps (customers colored grid / stand-alone /
+In-app: recommended architecture, a candidate comparison table, an **annual-cost-by-component
+bar chart** (feasible candidates; grid investment annualised, plus generation, losses and SHS),
+per-candidate detail (cost-share donut + breakdown metrics, **headroom bars** for voltage/loading at both
+the design and the **coincident peak**, the MV/LV **voltage budget** per zone, violation banners), the
+**SHS screening** panel (per leaf-branch economics for B and D), a **coincident-peak stress** comparison,
+a **parallel-coordinates** trade-off plot of the feasible solutions (annual cost · grid-served share ·
+losses · coincident-peak min voltage), a customer-strategy table, a decision log, four candidate maps (customers colored grid / stand-alone /
 **unserved**, with service-zone areas and a selectable **coincident-peak** map scenario), and downloads
 (`comparison_table.csv`, `customer_strategy.csv`, `decision_log.csv`, `cost_breakdown.csv`,
 `*_edges.geojson`, `transformers.geojson`, `standalone_customers.geojson`,
 `pandapower_validation_results.csv`, and `all_outputs.zip`).
 
 **Interpreting it:** the recommended candidate is the **feasible** one with the lowest
-`npc_total`; if none is feasible, the least-infeasible candidate and its active bottleneck are
-reported. The decision log records every leaf-branch / customer decision with the driving metric.
+`annual_cost_total`. If none is feasible, the page shows a red **"not buildable"** banner with the
+**least-infeasible** candidate, ranked by: power flow converged first, then no must-connect violation,
+then the smallest relative limit violation, and only then cost. A diverged network has *unknown* losses,
+so its annual cost is shown as unknown (never as zero). The decision log records every leaf-branch /
+customer decision with the driving metric.
 
 ---
 
@@ -174,16 +190,19 @@ reported. The decision log records every leaf-branch / customer decision with th
 - Topology via road-pole + MST heuristic (Euclidean distances; roads seed pole locations).
 - Stand-alone decisions are leaf-branch-level (a whole terminal subtree is kept or cut), not exact
   per-customer optimization.
-- MV/LV uses heuristic capacity-based zoning (greedy farthest-first, bounded by zone radius and
-  transformer rating) with transformer placement at the zone centroid (road-snapped) — not a
+- MV/LV uses heuristic zoning (by default the transformer count is searched with power flows,
+  `voltage_cap`; `distance_cap` and greedy `capacity` packing are alternatives), always capped by the
+  largest transformer rating, with transformer placement at the zone centroid (road-snapped) — not a
   facility-location optimizer. A small fraction of customers may remain unserved inside a zone
   (reported as `service_tier_violations`).
-- The MV source/slack is set at a realistic high sending voltage (~1.04 pu) to offset MV +
-  transformer drop; no explicit step-up transformer is modelled.
+- The plant is a single slack on the LV bus (`source_vm_pu`, default 1.0) feeding an explicit LV→MV
+  step-up transformer; zone LV networks are sized with the voltage delivered at their transformer
+  secondary. Transformer tap changers are not modelled.
 - Demand diversity is a **single flat coincidence factor** for the whole system (no size-dependent
   ADMD); the network is designed at that diversified peak and stress-tested at the coincident peak.
-- Demand growth is stress-tested through horizon power-flow validation, not optimized dynamically; a
-  single peak-power snapshot is used (no hourly/time-series dispatch).
+- **Typical-year design:** no demand growth or future evolution is modelled; a single peak-power
+  snapshot is used (no hourly/time-series dispatch). Every grid asset is annualised over one
+  `grid_asset_lifetime_years` (default 25); grid O&M is not modelled.
 - Mini-grid generation is costed with **one flat LCOE** applied to grid-served energy — a proxy for a
   dispatch/generation model, not an hourly production simulation.
 - Cost values are illustrative unless replaced with local data.
@@ -198,9 +217,9 @@ turn each of its current simplifications into a richer evaluation axis. Roughly 
 **1. Robustness under demand uncertainty (a new evaluation criterion).**
 Today every candidate is judged on one demand realisation. The natural next step is to run each
 architecture across **multiple demand scenarios** (e.g. low / central / high growth, different tier
-mixes, adoption timing) and score not just NPC but **robustness** — how stable a solution's feasibility
-and cost stay across scenarios (worst-case NPC, regret, probability-of-feasibility). Robustness would
-then join total NPC, tier capacity and stability as its own axis in the parallel-coordinates plot, so
+mixes, adoption timing) and score not just annual cost but **robustness** — how stable a solution's
+feasibility and cost stay across scenarios (worst-case cost, regret, probability-of-feasibility). Robustness
+would then join annual cost and stability as its own axis in the parallel-coordinates plot, so
 the recommendation can favour solutions that are good *and* resilient to what the future actually does.
 
 **2. Hourly load profiles per customer → time-series stress testing.**

@@ -40,9 +40,8 @@ def _toy_topology() -> SimpleNamespace:
 def _toy_customers() -> pd.DataFrame:
     return pd.DataFrame({
         "customer_id": ["c3", "c5"],
-        "peak_kw_now": [1.0, 1.0],
-        "growth_rate": [0.0, 0.0],
-        "annual_kwh_now": [100.0, 100.0],
+        "peak_kw": [1.0, 1.0],
+        "annual_kwh": [100.0, 100.0],
         "must_connect_flag": [False, False],
         "can_be_standalone_flag": [True, True],
     })
@@ -87,7 +86,7 @@ def test_terminal_subtrees_empty_graph():
 
 def test_subtree_clusters_builds_costed_candidates():
     cls = subtree_clusters(_toy_topology(), _toy_customers(), conductor_by_line=COND,
-                           cost_params=CP, horizon_years=15, largest_conductor_id="BIG", full_model=None)
+                           cost_params=CP, largest_conductor_id="BIG", full_model=None)
     assert len(cls) == 2
     by_cust = {tuple(c.customer_ids): c for c in cls}
 
@@ -107,7 +106,7 @@ def test_subtree_clusters_precheck_blocks_must_connect():
     df = _toy_customers()
     df.loc[df["customer_id"] == "c5", "must_connect_flag"] = True
     cls = subtree_clusters(_toy_topology(), df, conductor_by_line=COND, cost_params=CP,
-                           horizon_years=15, largest_conductor_id="BIG", full_model=None)
+                           largest_conductor_id="BIG", full_model=None)
     tail = next(c for c in cls if c.customer_ids == ["c5"])
     assert tail.standalone_eligible_precheck is False
 
@@ -119,7 +118,7 @@ def test_detect_mvlv_subtree_candidates_namespaced_per_zone():
     mvlv_res = SimpleNamespace(plan=SimpleNamespace(zones=[zone]),
                                conductor_by_line={f"Z00::{lid}": COND[lid] for lid in COND})
     lv_df = pd.DataFrame({"rank": [0, 1], "conductor_id": ["LV0", "LV1"], "cost_per_m": [1.0, 2.0]})
-    ctx = {"customers": _toy_customers(), "params": CP, "T": 15, "lv_conductors": lv_df}
+    ctx = {"customers": _toy_customers(), "params": CP, "lv_conductors": lv_df}
 
     cands = detect_mvlv_subtree_candidates(mvlv_res, ctx)
     assert len(cands) == 2

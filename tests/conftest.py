@@ -8,9 +8,9 @@ from core.workflow.mvp_runner import run_simplified_mvp
 
 ENGINEERING = {
     "max_user_connection_radius_m": 35, "max_users_per_pole": 16, "max_pole_span_m": 50,
-    "road_pole_spacing_m": 40, "planning_horizon_years": 15, "discount_rate": 0.08,
+    "road_pole_spacing_m": 40, "discount_rate": 0.08,
     "voltage_min_pu": 0.90, "voltage_max_pu": 1.05, "max_line_loading_percent": 100,
-    "max_transformer_loading_percent": 100, "dmax_lv_service_zone_m": 700, "lmax_lv_path_m": 850,
+    "max_transformer_loading_percent": 100,
 }
 
 

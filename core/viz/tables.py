@@ -26,11 +26,12 @@ def status_counts(strategy: pd.DataFrame) -> pd.DataFrame:
 def shs_screening_table(decision_log: pd.DataFrame, candidate_id: str) -> pd.DataFrame:
     """Per-leaf-branch SHS economics for one screen (B or D), parsed from the decision log.
 
-    The workflow logs one ``standalone`` row per screened subtree with metric ``"<SHS NPC> vs
-    <avoided>"``; subtree size and diagnostic flags come from the matching ``branch_detection`` /
-    ``mvlv_subtree`` rows. Returns columns ``cluster_id, n_customers, shs_npc, avoided_cost,
-    margin, outcome, reason, flags`` where ``outcome`` is ``selected`` / ``kept`` / ``blocked``
-    (blocked = ineligible or no feasible package, hence no economics).
+    The workflow logs one ``standalone`` row per screened subtree with metric ``"<SHS annual cost>
+    vs <avoided annual grid cost>"``; subtree size and diagnostic flags come from the matching
+    ``branch_detection`` / ``mvlv_subtree`` rows. Returns columns ``cluster_id, n_customers,
+    shs_annual_cost, avoided_cost, margin, outcome, reason, flags`` where ``outcome`` is
+    ``selected`` / ``kept`` / ``blocked`` (blocked = ineligible or no feasible package, hence no
+    economics). All money values are per typical year.
     """
     log = decision_log
     if log is None or log.empty:
@@ -42,13 +43,13 @@ def shs_screening_table(decision_log: pd.DataFrame, candidate_id: str) -> pd.Dat
     rows = []
     sub = log[(log["step"] == "standalone") & (log["candidate_id"] == candidate_id)]
     for r in sub.itertuples(index=False):
-        shs_npc = avoided = margin = float("nan")
+        shs_cost = avoided = margin = float("nan")
         metric = str(getattr(r, "metric_value", "") or "")
         if " vs " in metric:
             lhs, rhs = metric.split(" vs ", 1)
             try:
-                shs_npc, avoided = float(lhs), float(rhs)
-                margin = avoided - shs_npc
+                shs_cost, avoided = float(lhs), float(rhs)
+                margin = avoided - shs_cost
             except ValueError:
                 pass
         priced = margin == margin  # not NaN
@@ -57,7 +58,7 @@ def shs_screening_table(decision_log: pd.DataFrame, candidate_id: str) -> pd.Dat
         rows.append({
             "cluster_id": r.object_id,
             "n_customers": int(n) if n == n and n is not None else None,
-            "shs_npc": round(shs_npc) if shs_npc == shs_npc else None,
+            "shs_annual_cost": round(shs_cost) if shs_cost == shs_cost else None,
             "avoided_cost": round(avoided) if avoided == avoided else None,
             "margin": round(margin) if priced else None,
             "outcome": outcome,
@@ -73,45 +74,58 @@ def customer_type_summary(customers: pd.DataFrame) -> pd.DataFrame:
         customers.groupby("customer_type", dropna=False)
         .agg(
             customers=("customer_id", "count"),
-            peak_kw_now=("peak_kw_now", "sum"),
-            annual_kwh_now=("annual_kwh_now", "sum"),
+            peak_kw=("peak_kw", "sum"),
+            annual_kwh=("annual_kwh", "sum"),
             must_connect=("must_connect_flag", "sum"),
             standalone_eligible=("can_be_standalone_flag", "sum"),
         )
         .reset_index()
         .sort_values(["customers", "customer_type"], ascending=[False, True])
     )
-    summary["peak_kw_now"] = summary["peak_kw_now"].round(2)
-    summary["annual_kwh_now"] = summary["annual_kwh_now"].round(1)
+    summary["peak_kw"] = summary["peak_kw"].round(2)
+    summary["annual_kwh"] = summary["annual_kwh"].round(1)
     for col in ("must_connect", "standalone_eligible"):
         summary[col] = summary[col].astype(int)
     return summary
 
 
-# NPC component columns in cost_breakdown_table -> human labels (also display/stack order).
-NPC_COMPONENTS = {
-    "lv_line_cost": "LV line",
-    "mv_line_cost": "MV line",
-    "pole_cost": "Poles",
-    "transformer_cost": "Transformers",
-    "connection_metering_cost": "Connection & metering",
-    "standalone_npc": "Stand-alone NPC",
-    "loss_pv_cost": "Loss PV",
-    "generation_npc": "Generation (LCOE)",
+# Annual cost components in cost_breakdown_table -> human labels (also display/stack order).
+# Grid investments appear annualised (CAPEX x CRF), so every component is a cost per typical year.
+ANNUAL_COST_COMPONENTS = {
+    "lv_line_annual": "LV lines",
+    "mv_line_annual": "MV lines",
+    "pole_annual": "Poles",
+    "transformer_annual": "Transformers",
+    "connection_metering_annual": "Connection & metering",
+    "standalone_annual_cost": "Stand-alone (SHS)",
+    "loss_annual_cost": "Losses",
+    "generation_annual_cost": "Generation (LCOE)",
 }
 
 
-def npc_components(cost_breakdown_table: pd.DataFrame, candidate_id: str) -> pd.DataFrame:
-    """Non-zero NPC components for one candidate: columns ``component, npc, share_%`` (desc)."""
+def annual_cost_components(cost_breakdown_table: pd.DataFrame, candidate_id: str) -> pd.DataFrame:
+    """Non-zero annual cost components for one candidate: ``component, annual_cost, share_%`` (desc).
+
+    Unknown components (NaN, e.g. losses of a non-converged network) are omitted.
+    """
+    cols = ["component", "annual_cost", "share_%"]
     row = cost_breakdown_table[cost_breakdown_table["candidate_id"] == candidate_id]
     if row.empty:
-        return pd.DataFrame(columns=["component", "npc", "share_%"])
+        return pd.DataFrame(columns=cols)
     row = row.iloc[0]
-    items = [(NPC_COMPONENTS[c], float(row[c])) for c in NPC_COMPONENTS if c in row.index and float(row[c]) != 0.0]
-    df = pd.DataFrame(items, columns=["component", "npc"]).sort_values("npc", ascending=False)
-    total = float(df["npc"].sum())
-    df["share_%"] = (df["npc"] / total * 100.0).round(1) if total else 0.0
-    df["npc"] = df["npc"].round(0)
+    items = []
+    for c, label in ANNUAL_COST_COMPONENTS.items():
+        if c not in row.index:
+            continue
+        v = pd.to_numeric(pd.Series([row[c]]), errors="coerce").iloc[0]
+        if v == v and float(v) != 0.0:
+            items.append((label, float(v)))
+    if not items:
+        return pd.DataFrame(columns=cols)
+    df = pd.DataFrame(items, columns=["component", "annual_cost"]).sort_values("annual_cost", ascending=False)
+    total = float(df["annual_cost"].sum())
+    df["share_%"] = (df["annual_cost"] / total * 100.0).round(1) if total else 0.0
+    df["annual_cost"] = df["annual_cost"].round(0)
     return df.reset_index(drop=True)
 
 

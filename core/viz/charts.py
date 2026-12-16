@@ -12,22 +12,19 @@ from typing import Any, Dict, Iterable, List, Optional
 import altair as alt
 import pandas as pd
 
-from .tables import NPC_COMPONENTS
+from .tables import ANNUAL_COST_COMPONENTS
 
-# Consistent status colours across the dashboard.
-STATUS_COLORS = {"grid": "#2ca02c", "standalone": "#d62728", "unserved": "#9ca3af"}
-
-
-def npc_breakdown_chart(cost_breakdown_table: pd.DataFrame, recommended: str,
-                        label_map: Dict[str, str], feasible_ids: Iterable[str]) -> alt.Chart:
-    """Stacked bar of NPC contributions for the **feasible** candidates, recommended one starred."""
+def annual_cost_breakdown_chart(cost_breakdown_table: pd.DataFrame, recommended: str,
+                                label_map: Dict[str, str], feasible_ids: Iterable[str]) -> alt.Chart:
+    """Stacked bar of typical-year cost components for the **feasible** candidates, recommended starred."""
     feasible = list(feasible_ids)
-    present = [c for c in NPC_COMPONENTS if c in cost_breakdown_table.columns]
+    present = [c for c in ANNUAL_COST_COMPONENTS if c in cost_breakdown_table.columns]
     df = cost_breakdown_table[cost_breakdown_table["candidate_id"].isin(feasible)].melt(
         id_vars="candidate_id", value_vars=present, var_name="component", value_name="cost",
     )
-    df = df[df["cost"] != 0.0]
-    df["component"] = df["component"].map(NPC_COMPONENTS)
+    df["cost"] = pd.to_numeric(df["cost"], errors="coerce")
+    df = df[df["cost"].notna() & (df["cost"] != 0.0)]
+    df["component"] = df["component"].map(ANNUAL_COST_COMPONENTS)
 
     def _label(key: str) -> str:
         return ("⭐ " if key == recommended else "") + label_map.get(key, key)
@@ -39,9 +36,9 @@ def npc_breakdown_chart(cost_breakdown_table: pd.DataFrame, recommended: str,
         .mark_bar()
         .encode(
             x=alt.X("candidate:N", sort=order, title=None),
-            y=alt.Y("cost:Q", title="NPC contribution", stack=True),
+            y=alt.Y("cost:Q", title="Annual cost (typical year)", stack=True),
             color=alt.Color("component:N", title="Cost component",
-                            sort=list(NPC_COMPONENTS.values())),
+                            sort=list(ANNUAL_COST_COMPONENTS.values())),
             tooltip=[alt.Tooltip("candidate:N"), alt.Tooltip("component:N"),
                      alt.Tooltip("cost:Q", format=",.0f")],
         )
@@ -49,17 +46,17 @@ def npc_breakdown_chart(cost_breakdown_table: pd.DataFrame, recommended: str,
     )
 
 
-def npc_share_chart(components_df: pd.DataFrame) -> Optional[alt.Chart]:
-    """Donut of one candidate's NPC composition (from :func:`core.viz.tables.npc_components`)."""
+def annual_cost_share_chart(components_df: pd.DataFrame) -> Optional[alt.Chart]:
+    """Donut of one candidate's annual cost composition (from :func:`core.viz.tables.annual_cost_components`)."""
     if components_df is None or components_df.empty:
         return None
     return (
         alt.Chart(components_df)
         .mark_arc(innerRadius=55)
         .encode(
-            theta=alt.Theta("npc:Q", stack=True),
-            color=alt.Color("component:N", title=None, sort=list(NPC_COMPONENTS.values())),
-            tooltip=[alt.Tooltip("component:N"), alt.Tooltip("npc:Q", format=",.0f"),
+            theta=alt.Theta("annual_cost:Q", stack=True),
+            color=alt.Color("component:N", title=None, sort=list(ANNUAL_COST_COMPONENTS.values())),
+            tooltip=[alt.Tooltip("component:N"), alt.Tooltip("annual_cost:Q", format=",.0f"),
                      alt.Tooltip("share_%:Q", title="share %")],
         )
         .properties(height=260)
@@ -67,7 +64,7 @@ def npc_share_chart(components_df: pd.DataFrame) -> Optional[alt.Chart]:
 
 
 def shs_decision_chart(screening_df: pd.DataFrame) -> Optional[alt.Chart]:
-    """Horizontal bars of the economic margin (avoided grid cost − SHS NPC) per leaf branch.
+    """Horizontal bars of the annual economic margin (avoided grid cost − SHS cost) per leaf branch.
 
     A positive margin means stand-alone is cheaper (selected, green); negative means the grid
     is cheaper (kept, grey). Candidates blocked before costing have no margin and are omitted.
@@ -80,7 +77,7 @@ def shs_decision_chart(screening_df: pd.DataFrame) -> Optional[alt.Chart]:
         alt.Chart(d)
         .mark_bar()
         .encode(
-            x=alt.X("margin:Q", title="Avoided grid cost − SHS NPC   (> 0 ⇒ stand-alone cheaper)"),
+            x=alt.X("margin:Q", title="Avoided annual grid cost − SHS annual cost   (> 0 ⇒ stand-alone cheaper)"),
             y=alt.Y("cluster_id:N", sort="-x", title="Candidate leaf branch"),
             color=alt.Color(
                 "outcome:N", title="Decision",
@@ -88,45 +85,12 @@ def shs_decision_chart(screening_df: pd.DataFrame) -> Optional[alt.Chart]:
             ),
             tooltip=[alt.Tooltip("cluster_id:N", title="branch"),
                      alt.Tooltip("n_customers:Q", title="customers"),
-                     alt.Tooltip("shs_npc:Q", title="SHS NPC", format=",.0f"),
+                     alt.Tooltip("shs_annual_cost:Q", title="SHS annual cost", format=",.0f"),
                      alt.Tooltip("avoided_cost:Q", title="avoided", format=",.0f"),
                      alt.Tooltip("margin:Q", format=",.0f"),
                      alt.Tooltip("flags:N", title="diagnostics")],
         )
         .properties(height=alt.Step(18))
-    )
-
-
-# --------------------------------------------------------------------------------------------
-# Tier served: how many customers get which service tier, and who is capped by an SHS package.
-# --------------------------------------------------------------------------------------------
-
-def tier_service_chart(tier_frame: pd.DataFrame, candidate_id: str) -> Optional[alt.Chart]:
-    """Stacked bar of customers per current demand tier, split by service status.
-
-    Grid customers (green) can still grow with future demand; stand-alone customers (red) are
-    capped at their SHS package's service tier — the future-expansion limit this chart surfaces.
-    """
-    if tier_frame is None or tier_frame.empty:
-        return None
-    d = tier_frame[tier_frame["candidate_id"] == candidate_id]
-    if d.empty:
-        return None
-    grouped = d.groupby(["demand_tier", "status"]).size().reset_index(name="customers")
-    present = [s for s in STATUS_COLORS if s in set(grouped["status"])]
-    return (
-        alt.Chart(grouped)
-        .mark_bar()
-        .encode(
-            x=alt.X("demand_tier:O", title="Current demand tier"),
-            y=alt.Y("customers:Q", title="Customers", stack=True),
-            color=alt.Color("status:N", title="Service",
-                            scale=alt.Scale(domain=present, range=[STATUS_COLORS[s] for s in present])),
-            tooltip=[alt.Tooltip("demand_tier:O", title="tier"),
-                     alt.Tooltip("status:N", title="service"),
-                     alt.Tooltip("customers:Q")],
-        )
-        .properties(height=280)
     )
 
 
@@ -190,7 +154,7 @@ def parallel_coordinates_chart(candidates_df: pd.DataFrame, metrics: List[Dict[s
 
 
 # --------------------------------------------------------------------------------------------
-# Headroom bars: how much of an enforced electrical limit a candidate consumes at the horizon.
+# Headroom bars: how much of an enforced electrical limit a candidate consumes at the design peak.
 # --------------------------------------------------------------------------------------------
 
 def _headroom_color(util: Optional[float]) -> str:
@@ -226,7 +190,7 @@ def _finite(x: Any) -> bool:
 
 
 def case_headroom_html(outcome, constraints: Dict[str, Any]) -> str:
-    """HTML headroom bars for one candidate's binding (horizon) power-flow outcome.
+    """HTML headroom bars for one candidate's power-flow outcome (design peak or stress).
 
     Voltage is a *floor* limit (fraction of the permitted drop from 1.0 pu that is used);
     line and transformer loading are *ceiling* limits (value / limit). Bars only appear for

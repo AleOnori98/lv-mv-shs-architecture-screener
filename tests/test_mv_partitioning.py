@@ -33,7 +33,7 @@ def _synthetic(per_blob: int = 20, spacing_m: float = 1000.0, spread_m: float = 
         {"customer_id": ids}, geometry=[Point(float(x), float(y)) for x, y in pts], crs="EPSG:32633"
     )
     customers = pd.DataFrame(
-        {"customer_id": ids, "peak_kw_now": 1.0, "growth_rate": 0.0, "power_factor": 0.95}
+        {"customer_id": ids, "peak_kw": 1.0, "power_factor": 0.95}
     )
     return pts, ids, gdf, customers
 
@@ -66,12 +66,12 @@ def test_partition_kmeans_returns_exactly_k_nonempty_clusters():
 
 def test_enforce_kva_cap_never_leaves_a_multi_customer_zone_over_cap():
     _, ids, gdf, customers = _synthetic(per_blob=20)
-    total_kva = zone_apparent_power_kva(ids, customers, horizon_years=0)
+    total_kva = zone_apparent_power_kva(ids, customers)
     cap = total_kva / 8.0  # force several splits
-    out = enforce_kva_cap([ids], gdf, customers, horizon_years=0, max_zone_kva=cap, seed=42)
+    out = enforce_kva_cap([ids], gdf, customers, max_zone_kva=cap, seed=42)
     assert sum(len(g) for g in out) == len(ids)  # partition, nothing lost or duplicated
     for g in out:
-        s = zone_apparent_power_kva(g, customers, horizon_years=0)
+        s = zone_apparent_power_kva(g, customers)
         assert s <= cap + 1e-6 or len(g) == 1  # singletons may exceed an unrealistically tight cap
 
 
