@@ -73,19 +73,23 @@ CSV / GeoJSON ─▶ load_inputs ─▶ customers_to_engine_gdf
 ## Project layout
 
 ```
-app.py                         Landing page
-pages/1_MVP_Topology_Planning.py   Full workflow UI
+app.py                         Entry point (streamlit run app.py) — navigation between the pages
+ui/home.py                     Home: what the tool does, how to use it
+ui/planner.py                  Plan a village: inputs, assumptions, run, results, downloads
+ui/standards.py                IEEE standards catalogue + live IEEE-feeder validation
 core/
   io/        input schemas, loaders, example dataset
   topology/  LV topology wrapper, graph utils, terminal-subtree + branch detection, MV/LV zones
   electrical/ pandapower builder, conductor sizing, validation, IEEE benchmark feeder check
   economics/ cost model, stand-alone, annualisation (CRF)
   workflow/  mvp_runner (orchestrator), result models, exports
-  viz/       folium maps, charts (annual cost + SHS screening), table styling
+  viz/       folium maps, charts, tables, plain-language result explanations (narrative)
+  standards.py  IEEE standards catalogue (shared by the page and docs/IEEE_STANDARDS.md)
   distribution_{io,algos,service}.py   Reused road-pole + MST topology engine
 config/settings.py             Engine constants
-docs/                          MODEL_REFERENCE.md (equations) · WORKFLOW.md (walkthrough)
-examples/mvp/                  Runnable example dataset (60 customers)
+docs/                          MODEL_REFERENCE.md (equations) · WORKFLOW.md (walkthrough) · IEEE_STANDARDS.md
+examples/mafa/                 ★ Complete case study (Mafa, Nigeria, 240 customers) — opened by default
+examples/<other>/              Further example projects (auto-discovered)
 scripts/                       Example generator + smoke check
 tests/                         pytest suite
 ```
@@ -95,27 +99,49 @@ The topology engine entry point reused by the MVP is
 
 ---
 
-## Install & run
+## Install & run locally
+
+Requires **Python ≥ 3.11** (tested with 3.13). From the repository folder, **either** with pip:
 
 ```bash
-conda env create -f environment.yml      # creates the 'lvmv-mvp' env
-conda activate lvmv-mvp
-streamlit run app.py                      # open "MVP Topology Planning" in the sidebar
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+streamlit run app.py
 ```
 
-Pick a dataset, then **Load example dataset → Run simplified LV/MV + stand-alone MVP**.
+**or** with conda:
+
+```bash
+conda env create -f environment.yml
+conda activate lvmv-mvp
+streamlit run app.py
+```
+
+The browser opens at <http://localhost:8501>. Then:
+
+1. **Plan a village** (sidebar) — the **Mafa case study** is preselected.
+2. Check the four key assumptions in the sidebar (generation cost, discount rate, coincidence factor,
+   minimum voltage); everything else is under *Advanced settings*.
+3. Press **▶ Run analysis** (Mafa ≈ 1 min). The **Results** tab explains the recommendation in plain
+   words, with one card per option, a cost chart and a map. **Option details**, **Engineering checks**
+   and **Downloads** go deeper.
+4. **IEEE standards & validation** lists the related standards and re-runs the IEEE feeder check.
+
+Maps need an internet connection (map tiles and the Leaflet library load from public CDNs).
 
 ### Example datasets
 
 Any folder under `examples/` containing the required CSVs is auto-discovered and listed in the
-page's dataset selector.
+page's project selector. Optional per-project files: `engineering_parameters.csv` (topology knobs used as
+the page's starting values) and `README.md` (shown in the page under *About this project*).
 
 | Dataset | Size | What it shows |
 |---------|------|---------------|
 | **Synthetic demo** (`examples/mvp/`) | 60 customers, ~10 s | Dense core + remote leaf branches + institutional cluster → **B (LV + Stand-alone)** wins |
 | **NGA 1 compact village** (`examples/nga_1/`) | 128 customers, ~15 s | Real Nigerian customer coordinates + OSM roads, with aggregate village demand distributed across households. Compact layout — the flat-LV options are competitive |
 | **NGA dense** (`examples/nga_dense/`) | 240 customers, ~15 s | Compact layout with the Mafa demand mix → **B (LV + Stand-alone)** wins with a large SHS share |
-| **Mafa case study, NGA** (`examples/mafa case study/`) | 240 customers, ~1 min | Real field-survey coordinates + customer types + OSM roads. Flat LV diverges; **D (MV/LV + Stand-alone)** wins with a few transformer zones |
+| **★ Mafa case study, Nigeria** (`examples/mafa/`) | 240 customers, ~1 min | **Complete, documented case study** ([README](examples/mafa/README.md)): field-survey coordinates + customer types + OSM roads, explicit parameters. Flat LV collapses; **D (MV/LV + Stand-alone, 3 zones)** wins |
 | **Realistic SSA village** (`examples/complete/`) | 521 customers, ~2 min | Real coordinates, customer types and OSM roads. Flat LV collapses; **C** and **D** (≈6–7 transformer zones) are feasible and nearly tied |
 
 Recommendations depend on the topology parameters chosen in the page (pole spacing, span, users per
@@ -125,7 +151,7 @@ Regenerate them deterministically:
 
 ```bash
 python scripts/generate_mvp_examples.py        # synthetic demo
-python scripts/build_mafa_example.py           # Mafa village (from consumers_coordinates_nga2.xlsx + category_profiles.csv + roads)
+python scripts/build_mafa_example.py           # Mafa village (from examples/mafa/raw/: survey .xlsx, load profiles, OSM roads)
 python scripts/build_realistic_example.py      # realistic SSA village (from complete/users.xlsx + roads.gpkg)
 ```
 
@@ -172,17 +198,15 @@ applied defaults are defined in [`core/io/input_schemas.py`](core/io/input_schem
 
 ## Outputs
 
-In-app: recommended architecture, a candidate comparison table, an **annual-cost-by-component
-bar chart** (feasible candidates; grid investment annualised, plus generation, losses and SHS),
-per-candidate detail (cost-share donut + breakdown metrics, **headroom bars** for voltage/loading at both
-the design and the **coincident peak**, the MV/LV **voltage budget** per zone, violation banners), the
-**SHS screening** panel (per leaf-branch economics for B and D), a **coincident-peak stress** comparison,
-a **parallel-coordinates** trade-off plot of the feasible solutions (annual cost · grid-served share ·
-losses · coincident-peak min voltage), a customer-strategy table, a decision log, four candidate maps (customers colored grid / stand-alone /
-**unserved**, with service-zone areas and a selectable **coincident-peak** map scenario), and downloads
-(`comparison_table.csv`, `customer_strategy.csv`, `decision_log.csv`, `cost_breakdown.csv`,
-`*_edges.geojson`, `transformers.geojson`, `standalone_customers.geojson`,
-`pandapower_validation_results.csv`, and `all_outputs.zip`).
+The **Plan a village** page is organised in tabs:
+
+| Tab | What you get |
+|---|---|
+| 🏆 **Results** | Verdict (green = recommended, red = nothing works), a plain-language explanation of *why*, key figures, one card per option (✅ works / ❌ why not, annual cost and extra cost vs the best), annual-cost-by-component chart, map of the recommended network |
+| 🔍 **Option details** | For any option: map at the design peak or with everyone at peak, headroom bars for voltage and loading, annual cost breakdown, transformer zones with the voltage reaching each transformer, solar-home-system screening per leaf branch |
+| 🧪 **Engineering checks** | Electrical checks of every option, coincident-peak stress test, trade-off plot of the working options, what each customer gets, full tables and the decision log |
+| 🏘️ **Village data** | Customers, demand and roads (maps and tables), all input catalogues and parameters |
+| ⬇️ **Downloads** | Everything as a ZIP, or single CSV / GeoJSON files (`comparison_table.csv`, `customer_strategy.csv`, `decision_log.csv`, `cost_breakdown.csv`, `*_edges.geojson`, `transformers.geojson`, `standalone_customers.geojson`, …) for QGIS |
 
 **Interpreting it:** the recommended candidate is the **feasible** one with the lowest
 `annual_cost_total`. If none is feasible, the page shows a red **"not buildable"** banner with the

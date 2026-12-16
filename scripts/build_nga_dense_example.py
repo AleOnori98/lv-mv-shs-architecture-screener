@@ -35,7 +35,7 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "examples" / "nga_1"
-MAFA = ROOT / "examples" / "mafa case study"
+MAFA = ROOT / "examples" / "mafa"
 OUT = ROOT / "examples" / "nga_dense"
 
 SEED = 20260701

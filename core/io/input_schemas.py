@@ -239,3 +239,27 @@ def normalize_cost_parameters(params: Dict[str, Any]) -> Dict[str, Any]:
             f"clustering_criterion must be one of {sorted(_ALLOWED_CLUSTERING_CRITERIA)}; got {crit!r}"
         )
     return out
+
+
+# Topology-engine knobs (per project, optional ``engineering_parameters.csv``). They control how
+# poles are placed and customers attached; the page uses them as its starting values.
+ENGINEERING_PARAMETER_DEFAULTS: Dict[str, float] = {
+    "max_user_connection_radius_m": 40.0,   # longest service drop from a customer to its pole
+    "max_users_per_pole": 12,               # customers one pole may serve
+    "max_pole_span_m": 45.0,                # longest LV span between two poles
+    "road_pole_spacing_m": 35.0,            # spacing of candidate poles along the roads
+}
+_INTEGER_ENGINEERING = frozenset({"max_users_per_pole"})
+
+
+def normalize_engineering_parameters(params: Dict[str, Any] | None) -> Dict[str, Any]:
+    """Fill the topology knobs with defaults; unknown keys are ignored."""
+    out: Dict[str, Any] = dict(ENGINEERING_PARAMETER_DEFAULTS)
+    for key, value in (params or {}).items():
+        if key not in out or value is None or str(value).strip() == "":
+            continue
+        try:
+            out[key] = int(float(value)) if key in _INTEGER_ENGINEERING else float(value)
+        except (TypeError, ValueError):
+            pass
+    return out

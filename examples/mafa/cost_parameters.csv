@@ -1,6 +1,7 @@
 parameter,value
 discount_rate,0.1
-grid_asset_lifetime_years,25.0
+grid_asset_lifetime_years,25
+generation_lcoe_per_kwh,0.25
 lv_connection_cost_per_customer,120.0
 metering_protection_cost_per_customer,60.0
 pole_cost,140.0
@@ -11,10 +12,12 @@ voltage_min_pu,0.9
 voltage_max_pu,1.05
 max_line_loading_percent,100.0
 max_transformer_loading_percent,100.0
-dmax_lv_service_zone_m,450.0
-lmax_lv_path_m,700.0
-remote_branch_length_threshold_m,300.0
-branch_cost_per_customer_threshold,700.0
-loss_threshold_percent,8.0
+coincidence_factor,0.6
+source_vm_pu,1.0
+clustering_criterion,voltage_cap
+max_transformers,12
+seed_diameter_m,2000.0
+max_cluster_diameter_m,500.0
 max_lv_zone_radius_m,360.0
-max_zone_customers,140.0
+max_zone_customers,140
+branch_cost_per_customer_threshold,700.0

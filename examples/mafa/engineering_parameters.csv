@@ -1,0 +1,5 @@
+parameter,value
+max_user_connection_radius_m,40.0
+max_users_per_pole,12.0
+max_pole_span_m,45.0
+road_pole_spacing_m,35.0

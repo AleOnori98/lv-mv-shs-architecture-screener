@@ -31,11 +31,17 @@ FILE_CANDIDATES: Dict[str, tuple[str, ...]] = {
         "cost_parameters.yml",
     ),
     "roads": ("roads.geojson", "roads_example.geojson", "roads.gpkg", "roads_example.gpkg"),
+    "engineering_parameters": ("engineering_parameters.csv", "engineering_parameters.yaml",
+                               "engineering_parameters.yml"),
+    "readme": ("README.md",),
 }
+
+# Shown first in the page and loaded by default: the complete, documented case study.
+FEATURED_DATASET = "mafa"
 
 LEGACY_ALIASES = {
     "synthetic": "mvp",
-    "mafa": "mafa case study",
+    "mafa case study": "mafa",
     "realistic_ssa": "complete",
 }
 
@@ -43,7 +49,7 @@ DATASET_LABEL_OVERRIDES = {
     "mvp": "mvp - Synthetic demo",
     "nga_1": "NGA 1 compact village",
     "nga_dense": "NGA-dense compact village (Mafa counterfactual)",
-    "mafa case study": "Mafa case study, NGA",
+    "mafa": "★ Mafa, Nigeria — case study",
     "complete": "complete - Realistic SSA village",
 }
 
@@ -100,12 +106,14 @@ def _project_spec(base: Path) -> Dict[str, Any] | None:
 
 
 def discover_example_datasets() -> Dict[str, Dict[str, Any]]:
-    """Discover loadable MVP project folders directly under examples/."""
+    """Discover loadable MVP project folders directly under examples/ (featured case study first)."""
     root = PathManager.EXAMPLES
     if not root.exists():
         return {}
     datasets: Dict[str, Dict[str, Any]] = {}
-    for folder in sorted((p for p in root.iterdir() if p.is_dir()), key=lambda p: p.name.casefold()):
+    folders = sorted((p for p in root.iterdir() if p.is_dir()),
+                     key=lambda p: (p.name != FEATURED_DATASET, p.name.casefold()))
+    for folder in folders:
         spec = _project_spec(folder)
         if spec is not None:
             datasets[folder.name] = spec
@@ -128,7 +136,7 @@ def refresh_dataset_registry() -> Dict[str, Dict[str, Any]]:
 # Registry of selectable example datasets, discovered from examples/.
 DATASETS: Dict[str, Dict[str, Any]] = refresh_dataset_registry()
 
-DEFAULT_DATASET = "mvp" if "mvp" in DATASETS else next(iter(DATASETS), "")
+DEFAULT_DATASET = "mvp" if "mvp" in DATASETS else next(iter(DATASETS), "")  # small + fast (tests)
 EXAMPLE_DIR = DATASETS[DEFAULT_DATASET]["dir"] if DEFAULT_DATASET else PathManager.EXAMPLES
 
 
@@ -149,4 +157,9 @@ def load_example_inputs(dataset: str = DEFAULT_DATASET) -> Dict[str, Any]:
     out: Dict[str, Any] = {key: loader(base / spec["files"][key]) for key, loader in _LOADERS.items()}
     roads_file = spec["files"].get("roads")
     out["roads"] = load_inputs.load_roads(base / roads_file) if roads_file else None
+    eng_file = spec["files"].get("engineering_parameters")
+    out["engineering"] = load_inputs.load_engineering_parameters(base / eng_file if eng_file else None)
+    readme = spec["files"].get("readme")
+    out["readme"] = (base / readme).read_text(encoding="utf-8") if readme else None
+    out["dataset_key"], out["dataset_label"] = dataset, spec["label"]
     return out

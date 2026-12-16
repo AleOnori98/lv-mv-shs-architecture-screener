@@ -2,18 +2,22 @@ name: lvmv-mvp
 channels:
   - conda-forge
 dependencies:
-  - python=3.11
-  - geopandas
-  - shapely
-  - pyproj
-  - networkx
-  - pandas
-  - numpy
-  - folium
-  - streamlit
-  - pyyaml
+  - python>=3.11
+  - geopandas>=1.0
+  - shapely>=2.0
+  - pyproj>=3.6
+  - networkx>=3.0
+  - scipy>=1.10
+  - pandas>=2.0
+  - numpy>=1.24
+  - folium>=0.15
+  - altair>=5.0
+  - streamlit>=1.50
+  - pyyaml>=6.0
+  - openpyxl>=3.1
+  - matplotlib>=3.7
   - pip
   - pip:
-      - pandapower
-      - streamlit-folium
-      - pytest
+      - pandapower>=3.0
+      - streamlit-folium>=0.20
+      - pytest>=7.0
