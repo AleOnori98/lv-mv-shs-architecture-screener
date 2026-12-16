@@ -424,9 +424,42 @@ allowance → 0.24; a line at 124 % of a 100 % limit → 0.24), so the terms are
 
 ---
 
-## 13. Default parameter tables
+## 13. Validation against the IEEE European LV Test Feeder
+*Source: `core/electrical/benchmark_feeders.py`, `tests/test_ieee_european_lv_feeder.py`,
+`scripts/validate_ieee_european_lv.py`*
 
-### 13.1 Cost parameters (`COST_PARAMETER_DEFAULTS`, fills any missing key)
+The **IEEE PES European LV Test Feeder** (0.416 kV, 906 buses, 905 line segments, an 11/0.416 kV 800 kVA
+transformer, 55 single-phase residential loads; official data bundled in pandapower) is used as a
+benchmark. Both comparisons start at the transformer's LV busbar.
+
+1. **Model construction (exact).** The feeder is translated into the screener's own inputs (poles = buses,
+   edges = lines with their `r/x/max_i`, one customer per IEEE load with its total `P` and power factor,
+   slack = LV busbar) and rebuilt with `build_lv_net`. It is compared with the same IEEE network solved
+   directly by pandapower with the same balanced loads.
+2. **Balanced-model limitation (characterisation).** The official feeder is also solved with a
+   three-phase **unbalanced** power flow, and the largest voltage drop from the busbar (worst phase) is
+   compared with the balanced drop.
+
+Results (`python scripts/validate_ieee_european_lv.py`, pandapower 3.x):
+
+| IEEE scenario | Load [kW] | max \|ΔV\| screener vs reference | Losses screener / reference [kW] | Max drop balanced | Max drop worst phase | Ratio |
+|---|---|---|---|---|---|---|
+| on-peak (09:26) | 57.4 | 7.3·10⁻⁶ pu | 0.885 / 0.885 | 2.01 % | 5.30 % | **2.6×** |
+| off-peak (00:01) | 2.8 | 9.5·10⁻⁷ pu | 0.0017 / 0.0017 | 0.08 % | 0.11 % | 1.4× |
+| off-peak (24:00) | 9.7 | 1.2·10⁻⁶ pu | 0.018 / 0.018 | 0.27 % | 0.45 % | 1.7× |
+
+- The screener **reproduces the benchmark network** to within 10⁻⁵ pu on every bus. The test fails on
+  typical construction errors (a 10 % line-length error gives 2·10⁻³ pu, a flipped reactive-power sign
+  9·10⁻⁴ pu, against a 10⁻⁴ pu limit).
+- The **balanced three-phase assumption is optimistic** when loads are single-phase and unbalanced: at
+  peak the real worst-phase drop is about 2.6× the balanced one. Since feasibility is judged against a
+  10 % allowance, balanced results near the voltage limit should be read with this margin in mind.
+- The official OpenDSS solution files are not bundled; the unbalanced reference is pandapower's
+  three-phase power flow on the official IEEE input data.
+
+## 14. Default parameter tables
+
+### 14.1 Cost parameters (`COST_PARAMETER_DEFAULTS`, fills any missing key)
 
 | Parameter | Default | Parameter | Default |
 |-----------|---------|-----------|---------|
@@ -446,7 +479,7 @@ allowance → 0.24; a line at 124 % of a 100 % limit → 0.24), so the terms are
 > `lmax_lv_path_m`, `remote_branch_length_threshold_m`, `loss_threshold_percent`. `planning_horizon_years`
 > from older parameter files is ignored.
 
-### 13.2 Fixed engineering coefficients (in code, not user inputs)
+### 14.2 Fixed engineering coefficients (in code, not user inputs)
 
 | Coefficient | Value | Where |
 |-------------|-------|-------|

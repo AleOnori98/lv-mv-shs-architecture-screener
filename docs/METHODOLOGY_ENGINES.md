@@ -34,6 +34,9 @@ All three engines are validated on the **same** steady-state model, so it is wor
 
 - **Balanced three-phase steady-state power flow** (pandapower `runpp`, flat start, shunt
   capacitance neglected `c_nf_per_km = 0`). No time series — every check is a **peak snapshot**.
+  *Validated* on the IEEE PES European LV Test Feeder: the screener rebuilds the benchmark to within
+  10⁻⁵ pu, but the balanced model underestimates the worst-phase drop of the real single-phase,
+  unbalanced loading by about 2.6× at peak (MODEL_REFERENCE §13).
 - **Per-customer load** at a snapshot (`pandapower_builder._pq_kw`):
 
   $$P_i^{\text{snap}} = P_i\cdot cf, \qquad Q_i^{\text{snap}} = P_i^{\text{snap}}\tan\!\big(\arccos pf_i\big),\quad pf_i\in[0.5,1.0]$$
